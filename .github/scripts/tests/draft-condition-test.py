@@ -44,7 +44,7 @@ def draft_condition(text: str) -> str:
     if len(jobs) != 2:
         raise SystemExit("draft-release job not found in release.yaml")
 
-    match = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[1], re.M)
+    match = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[1], re.MULTILINE)
     if not match:
         raise SystemExit("draft-release has no `if: >-` block")
 
@@ -56,7 +56,9 @@ def draft_condition(text: str) -> str:
     return inner[3:-2].strip()
 
 
-def evaluate(expr: str, needs: dict[str, str], variables: dict[str, str], ref: str) -> bool:
+def evaluate(
+    expr: str, needs: dict[str, str], variables: dict[str, str], ref: str
+) -> bool:
     """Evaluate the subset of GitHub expression syntax this condition uses.
 
     Deliberately narrow: booleans, comparisons, parentheses, `always()`,
@@ -86,16 +88,20 @@ def evaluate(expr: str, needs: dict[str, str], variables: dict[str, str], ref: s
 
     allowed = re.compile(r"^[\sA-Za-z0-9_'\"()=!.andor]*$")
     if not allowed.match(python):
-        raise SystemExit(f"expression uses syntax this test cannot evaluate: {python!r}")
+        raise SystemExit(
+            f"expression uses syntax this test cannot evaluate: {python!r}"
+        )
 
     try:
-        result = bool(eval(python, {"__builtins__": {}}, {}))  # noqa: S307 - vetted above
+        result = bool(eval(python, {"__builtins__": {}}, {}))  # vetted above
     except NameError as err:
         # A bare word the character filter let through — `true` rather than
         # `true()`, say. Reported as unevaluatable rather than raised as a
         # traceback: this test refuses to vouch for an expression it cannot
         # read, and that refusal should look like a verdict.
-        raise SystemExit(f"expression uses syntax this test cannot evaluate: {python!r} ({err})")
+        raise SystemExit(
+            f"expression uses syntax this test cannot evaluate: {python!r} ({err})"
+        )
 
     # The implicit success(). Deleting `always()` from the workflow does not
     # change what the expression evaluates to — it changes whether GitHub
@@ -117,7 +123,9 @@ def main() -> int:
 
     for image, deploy, bootstrap in itertools.product(RESULTS, RESULTS, ("", "1")):
         needs = {"check-release-version": "success", "image": image, "deploy": deploy}
-        got = evaluate(expr, needs, {"RELEASE_BOOTSTRAP": bootstrap}, "refs/tags/v1.2.3")
+        got = evaluate(
+            expr, needs, {"RELEASE_BOOTSTRAP": bootstrap}, "refs/tags/v1.2.3"
+        )
 
         # What the workflow is supposed to do: draft when the image built and
         # the deploy succeeded; in bootstrap mode also when either was skipped,
@@ -133,12 +141,18 @@ def main() -> int:
         rows += 1
         if got != want:
             failures += 1
-            print(f"FAIL image={image} deploy={deploy} bootstrap={bootstrap or '(unset)'}: "
-                  f"drafts={got}, want {want}")
+            print(
+                f"FAIL image={image} deploy={deploy} bootstrap={bootstrap or '(unset)'}: "
+                f"drafts={got}, want {want}"
+            )
 
     # A tag is required whatever the job results say.
     for ref in ("refs/heads/main", "refs/pull/1/merge"):
-        needs = {"check-release-version": "success", "image": "success", "deploy": "success"}
+        needs = {
+            "check-release-version": "success",
+            "image": "success",
+            "deploy": "success",
+        }
         rows += 1
         if evaluate(expr, needs, {}, ref):
             failures += 1
