@@ -81,6 +81,11 @@ linters:
         # revisit if a conversion is actually introduced.
         - G115
 
+    usetesting:
+      # Off by default; t.Context() ends with the test, Background does not.
+      context-background: true
+      context-todo: true
+
   exclusions:
     generated: lax
     rules:
