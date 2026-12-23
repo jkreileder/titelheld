@@ -105,10 +105,12 @@ crosses packages or is easy to break from outside.
   The `cmd/` binaries are shims, excluded from coverage.
 - **Only `internal/strava/` talks to Strava.** The description-only write leaves `name` out of the
   form, because Strava rewrites a title it reads as containing a link.
-- **Deployment settings come from the environment (`internal/config/`); per-athlete configuration
-  comes from the Firestore `config` document.** Test a default through `config.Load` and
-  `sweepDeps`, never a hand-built `config.Config`, which cannot show that a default fails to reach
-  production.
+- **Deployment settings come from the environment (`internal/config/`); franchises come from the
+  athlete's Firestore `config` document.** The other per-athlete settings are to move into that
+  document but have not: banned words come from the environment or the shipped defaults, and the
+  classifier's rules ship in code, where only the machine titles can be replaced from the
+  environment. Test a default through `config.Load` and `sweepDeps`, never a hand-built
+  `config.Config`, which cannot show that a default fails to reach production.
 - **`MAX_INSTANCES` must be `1`.** The OAuth state map, the first-bind lock, token-refresh
   serialization and the sweep lock are in-process state. `config.RequiredMaxInstances` says what a
   rolling deploy still leaves exposed.
