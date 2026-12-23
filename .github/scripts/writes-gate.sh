@@ -141,7 +141,7 @@ acknowledgement_error() {
 
   # Shape first, so "1" is refused for what it is rather than for failing to
   # parse as a date.
-  if ! printf '%s' "$value" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+  if ! grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' <<<"$value"; then
     printf "WRITES_ACKNOWLEDGED is '%s', which is not a date of the form YYYY-MM-DD\\n" "$value"
     return
   fi
