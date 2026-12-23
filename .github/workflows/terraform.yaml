@@ -93,7 +93,7 @@ jobs:
         if: ${{ !fromJSON(steps.fork.outputs.is_fork) }}
         uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
         with:
-          tflint_version: v0.65.0
+          tflint_version: v0.66.0
 
       - name: Lint
         if: ${{ !fromJSON(steps.fork.outputs.is_fork) }}
