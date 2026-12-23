@@ -416,10 +416,7 @@ func NewNominatim(cfg NominatimConfig) (*Nominatim, error) {
 		return nil, ErrNoUserAgent
 	}
 
-	interval := cfg.MinInterval
-	if interval < MinRequestInterval {
-		interval = MinRequestInterval
-	}
+	interval := max(cfg.MinInterval, MinRequestInterval)
 
 	zoom := cfg.Zoom
 	if zoom == 0 {

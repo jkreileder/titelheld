@@ -155,7 +155,7 @@ func (f *Figures) add(line string) {
 func UnstatedFigure(title string, stated Figures) (string, bool) {
 	tokens := figureTokens(title)
 
-	for index := 0; index < len(tokens); index++ {
+	for index := range tokens {
 		token := tokens[index]
 
 		if token.kind == tokenWord && token.folded == halfHour && index+1 < len(tokens) {

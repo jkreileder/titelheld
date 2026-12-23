@@ -3,8 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
-	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"strconv"
@@ -34,7 +34,7 @@ func freePort(t *testing.T) string {
 }
 
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // env returns a getenv over a map with every required variable set.
@@ -48,9 +48,7 @@ func env(overrides map[string]string) func(string) string {
 		"MAX_INSTANCES":        "1",
 	}
 
-	for key, value := range overrides {
-		values[key] = value
-	}
+	maps.Copy(values, overrides)
 
 	return func(key string) string { return values[key] }
 }

@@ -5,31 +5,61 @@
 # Makefile so CI and the local hook cannot disagree.
 version: "2"
 
+run:
+  # Without the tag the live provider test is never linted.
+  build-tags:
+    - smoke
+
 linters:
   default: standard
   enable:
+    - bidichk
     - bodyclose
+    - contextcheck
     - copyloopvar
+    - depguard
+    - durationcheck
     - errorlint
     - exhaustive
+    - fatcontext
     - gocritic
     - goconst
     - gosec
     - misspell
+    - modernize
     - nilerr
+    - nilnesserr
     - noctx
     - nolintlint
     - perfsprint
     - prealloc
     - revive
+    - sloglint
     - testifylint
     - unconvert
     - unparam
     - usestdlibvars
+    - usetesting
     - wastedassign
     - whitespace
 
   settings:
+    depguard:
+      rules:
+        # The naming rules import the standard library without its HTTP client,
+        # and nothing else: the processor hands them plain values.
+        classifier:
+          # original: an import must be on the allow list and not on the deny list.
+          # In strict mode $gostd would win over the denied net/http.
+          list-mode: original
+          files:
+            - '**/internal/classifier/*.go'
+            - '!$test'
+          allow:
+            - $gostd
+          deny:
+            - pkg: net/http
+              desc: classifier must not use HTTP
     exhaustive:
       # Switches over Tier/Action/Direction carry a defensive default; that is
       # the intended completeness signal.

@@ -3,7 +3,6 @@ package geo
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"regexp"
@@ -14,7 +13,7 @@ import (
 )
 
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // testScope is the query shape the fakes below answer in. They answer from a

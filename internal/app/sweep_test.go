@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 
@@ -17,7 +17,7 @@ import (
 	"github.com/jkreileder/titelheld/internal/strava"
 )
 
-func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // memoryStore is the in-memory store plus the bootstrap lookup, so it
 // satisfies boundStore.
@@ -205,9 +205,7 @@ func deployedEnv(overrides map[string]string) func(string) string {
 		"LLM_API_KEY":          "test-key",
 	}
 
-	for key, value := range overrides {
-		values[key] = value
-	}
+	maps.Copy(values, overrides)
 
 	return func(key string) string { return values[key] }
 }
