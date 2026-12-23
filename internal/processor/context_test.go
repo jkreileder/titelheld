@@ -1926,11 +1926,15 @@ func TestSituationOfStatesNoCounts(t *testing.T) {
 	activity := sportRide()
 	activity.Description = "Xert Summary\nDifficulty: Tough\nFocus: Climber\n"
 	activity.SegmentEfforts = []strava.SegmentEffort{
-		{Name: "Musterhöhe Nordrampe", PRRank: 1,
-			Achievements: []strava.SegmentAchievement{{Type: "pr", Rank: 1}}},
+		{
+			Name: "Musterhöhe Nordrampe", PRRank: 1,
+			Achievements: []strava.SegmentAchievement{{Type: "pr", Rank: 1}},
+		},
 		{Name: "Musterbach Sprint", PRRank: 1},
-		{Name: "Musterwald Anstieg", PRRank: 2,
-			Achievements: []strava.SegmentAchievement{{Type: "year_pr", Rank: 1}}},
+		{
+			Name: "Musterwald Anstieg", PRRank: 2,
+			Achievements: []strava.SegmentAchievement{{Type: "year_pr", Rank: 1}},
+		},
 	}
 
 	situation := situationOf(&activity)
@@ -1964,8 +1968,10 @@ func TestDerivedExampleReachesThePromptWhole(t *testing.T) {
 	past.ID = 901
 	past.Description = "Xert Summary\nDifficulty: Tough\n"
 	past.SegmentEfforts = []strava.SegmentEffort{
-		{Name: "Musterhöhe", PRRank: 1}, {Name: "Musterbach", PRRank: 1},
-		{Name: "Musterwald", PRRank: 1}, {Name: "Musterfeld", PRRank: 1},
+		{Name: "Musterhöhe", PRRank: 1},
+		{Name: "Musterbach", PRRank: 1},
+		{Name: "Musterwald", PRRank: 1},
+		{Name: "Musterfeld", PRRank: 1},
 		{Name: "Musterberg", PRRank: 1},
 	}
 

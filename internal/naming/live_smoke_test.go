@@ -35,15 +35,19 @@ func TestLiveVertex(t *testing.T) {
 	// LLM_MODEL, the same variable the service reads: a model served only from
 	// a multi-region is checked by pointing VERTEX_LOCATION and LLM_MODEL at
 	// it, with no build of its own.
-	provider := &Vertex{Client: client, ProjectID: project, Location: location,
-		Model: os.Getenv("LLM_MODEL")}
+	provider := &Vertex{
+		Client: client, ProjectID: project, Location: location,
+		Model: os.Getenv("LLM_MODEL"),
+	}
 	t.Logf("provider: %s @ %s", provider.Name(), location)
 
 	prompt := BuildPrompt(
-		Ride{SportType: "GravelRide", DistanceKm: 67.6, MovingTimeMinutes: 181,
+		Ride{
+			SportType: "GravelRide", DistanceKm: 67.6, MovingTimeMinutes: 181,
 			ElevationGainMeters: 540, StartLocal: time.Date(2026, 8, 15, 9, 30, 0, 0, time.UTC),
 			GearName: "Pink Panther", Places: []string{"Musterdorf", "Musterbach"},
-			Region: "Musterregion", Country: "Testland"},
+			Region: "Musterregion", Country: "Testland",
+		},
 		Context{RecentTitles: []string{"Musterrunde"}, Examples: SyntheticExamples()},
 	)
 

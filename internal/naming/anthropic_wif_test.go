@@ -663,8 +663,10 @@ func TestAnthropicWIFRejectedTwice(t *testing.T) {
 		want      string
 		exchanges int64
 	}{
-		{"401 twice", http.StatusUnauthorized,
-			"naming: anthropic-wif: access token rejected twice (status 401 after a fresh exchange)", 3},
+		{
+			"401 twice", http.StatusUnauthorized,
+			"naming: anthropic-wif: access token rejected twice (status 401 after a fresh exchange)", 3,
+		},
 		{"401 then 500", http.StatusInternalServerError, "naming: anthropic-wif: unexpected status 500", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

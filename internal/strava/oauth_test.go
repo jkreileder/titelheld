@@ -274,8 +274,10 @@ func TestParseScopes(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{in: "read,activity:read_all,activity:write",
-			want: []string{"read", "activity:read_all", "activity:write"}},
+		{
+			in:   "read,activity:read_all,activity:write",
+			want: []string{"read", "activity:read_all", "activity:write"},
+		},
 		{in: "read activity:write", want: []string{"read", "activity:write"}},
 		{in: " read , , activity:write ", want: []string{"read", "activity:write"}},
 		{in: "", want: []string{}},
