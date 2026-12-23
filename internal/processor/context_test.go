@@ -1288,8 +1288,8 @@ func section(t *testing.T, prompt, heading string) string {
 	}
 
 	// Sections are separated by a blank line before the next heading.
-	if end := strings.Index(after, "\n\n"); end >= 0 {
-		return after[:end]
+	if before, _, ok := strings.Cut(after, "\n\n"); ok {
+		return before
 	}
 
 	return after

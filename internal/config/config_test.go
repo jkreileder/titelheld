@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,7 @@ func env(overrides map[string]string) func(string) string {
 		"MAX_INSTANCES":        "1",
 	}
 
-	for key, value := range overrides {
-		values[key] = value
-	}
+	maps.Copy(values, overrides)
 
 	return func(key string) string { return values[key] }
 }
@@ -964,9 +963,7 @@ func wifEnv(overrides map[string]string) func(string) string {
 		EnvAnthropicServiceAccountID: "svac_test",
 	}
 
-	for key, value := range overrides {
-		values[key] = value
-	}
+	maps.Copy(values, overrides)
 
 	return env(values)
 }
