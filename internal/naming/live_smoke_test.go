@@ -3,7 +3,7 @@
 package naming
 
 import (
-	"context"
+	"cmp"
 	"os"
 	"testing"
 	"time"
@@ -21,12 +21,9 @@ func TestLiveVertex(t *testing.T) {
 		t.Skip("VERTEX_PROJECT unset")
 	}
 
-	location := os.Getenv("VERTEX_LOCATION")
-	if location == "" {
-		location = "europe-west3"
-	}
+	location := cmp.Or(os.Getenv("VERTEX_LOCATION"), "europe-west3")
 
-	client, _, err := htransport.NewClient(context.Background(),
+	client, _, err := htransport.NewClient(t.Context(),
 		option.WithScopes("https://www.googleapis.com/auth/cloud-platform"))
 	if err != nil {
 		t.Fatalf("credentialed client: %v", err)

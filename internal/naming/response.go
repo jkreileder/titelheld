@@ -71,17 +71,14 @@ func trailing(body string, decoder *json.Decoder, afterFence string) string {
 // contract twice, and only one of those is unambiguous enough to forgive
 // silently.
 func unfence(body string) (inside, after string) {
-	if !strings.HasPrefix(body, "```") {
+	body, fenced := strings.CutPrefix(body, "```")
+	if !fenced {
 		return body, ""
 	}
 
-	body = strings.TrimPrefix(body, "```")
-
 	// A fence may name its language: ```json
-	if newline := strings.IndexByte(body, '\n'); newline >= 0 {
-		if first := strings.TrimSpace(body[:newline]); !strings.Contains(first, "{") {
-			body = body[newline+1:]
-		}
+	if first, rest, ok := strings.Cut(body, "\n"); ok && !strings.Contains(first, "{") {
+		body = rest
 	}
 
 	if before, rest, ok := strings.CutLast(body, "```"); ok {
