@@ -63,7 +63,7 @@ jobs:
 
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           disable-sudo: true
           egress-policy: block
@@ -110,7 +110,7 @@ jobs:
 
           epoch="$(git log -1 --pretty=%ct)"
 
-          if ! printf '%s' "$epoch" | grep -Eq '^[0-9]+$'; then
+          if ! grep -Eq '^[0-9]+$' <<<"$epoch"; then
             echo "::error::could not read a commit timestamp for SOURCE_DATE_EPOCH"
             exit 1
           fi
@@ -123,7 +123,7 @@ jobs:
       # repository and this environment.
       - name: Authenticate to Google Cloud
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOY_SERVICE_ACCOUNT }}
@@ -162,8 +162,8 @@ jobs:
           # The driver image is what actually executes the build, so it is
           # pinned by digest like every other image here. Renovate keeps it
           # current; see the custom manager in .github/renovate.json.
-          driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
-          version: v0.38.2
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          version: v0.39.1
           # The buildx binary is the builder itself, so a release fetches it
           # fresh from the pinned version rather than restoring it from a
           # cache — the same hermetic argument as the cache-free build below.
@@ -219,7 +219,7 @@ jobs:
           # build input as the base images. Renovate keeps it current; see the
           # custom manager in .github/renovate.json. Note the Docker Hub tag
           # carries no leading v, unlike the GitHub release it is cut from.
-          sbom: generator=docker/buildkit-syft-scanner:1.12.1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
   attest:
     name: Attest
@@ -235,7 +235,7 @@ jobs:
 
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           disable-sudo: true
           egress-policy: block
@@ -262,7 +262,7 @@ jobs:
 
       - name: Authenticate to Google Cloud
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOY_SERVICE_ACCOUNT }}

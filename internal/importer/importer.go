@@ -10,6 +10,8 @@
 // invokable by allUsers, so every endpoint added to it is another thing that
 // has to authenticate correctly; a job that runs once, under the operator's
 // own credentials, with no request timeout over it, has no business being one.
+//
+// Nothing else may be naming while it runs: pause the scheduler first.
 package importer
 
 import (
