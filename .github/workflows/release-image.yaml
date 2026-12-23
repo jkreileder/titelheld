@@ -219,7 +219,7 @@ jobs:
           # build input as the base images. Renovate keeps it current; see the
           # custom manager in .github/renovate.json. Note the Docker Hub tag
           # carries no leading v, unlike the GitHub release it is cut from.
-          sbom: generator=docker/buildkit-syft-scanner:1.12.1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
   attest:
     name: Attest
