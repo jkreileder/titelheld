@@ -190,9 +190,10 @@ jobs:
           # Keep in step with GOLANGCI_LINT_VERSION in the Makefile.
           version: v2.16.0
 
+      # The lint run skips files behind a build tag; this covers them too. The
+      # binary is the one the action above installed.
       - name: Check formatting
-        run: |
-          test -z "$(gofmt -l .)" || { echo "::error::gofmt found unformatted files:"; gofmt -l .; exit 1; }
+        run: golangci-lint fmt --diff
 
   vulncheck:
     name: Vulnerability scan
