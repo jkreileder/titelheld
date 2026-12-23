@@ -68,7 +68,7 @@ repos:
     rev: 05c1426671b9237fb5e1444dd63aa5731bec0dfb  # frozen: v3.13.1-1
     hooks:
       - id: shfmt
-        args: [--write, --indent=2, --case-indent]
+        args: [--write]  # the style comes from .editorconfig
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
     hooks:

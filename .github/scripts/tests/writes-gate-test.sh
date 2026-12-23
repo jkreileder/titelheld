@@ -66,43 +66,43 @@ chmod +x "${stub_dir}/gcloud"
 
 # check <name> <want-exit> <phase> <ack> <dry-run> [service-missing] -- [expected substrings...]
 check() {
-  local name="$1" want="$2" phase="$3" ack="$4" dry="$5" missing="${6:-}"
-  shift 6
-  [ "${1:-}" = "--" ] && shift
+    local name="$1" want="$2" phase="$3" ack="$4" dry="$5" missing="${6:-}"
+    shift 6
+    [ "${1:-}" = "--" ] && shift
 
-  local output status
-  set +e
-  output=$(
-    PATH="${stub_dir}:${PATH}" \
-      PHASE="$phase" PROJECT=musterproject REGION=europe-west3 SERVICE="$service" \
-      TAG_EPOCH="$tag_epoch" WRITES_ACKNOWLEDGED="$ack" \
-      STUB_DRY_RUN="$dry" STUB_SERVICE_MISSING="$missing" STUB_SERVICE_NAME="$service" \
-      bash "$gate" 2>&1
-  )
-  status=$?
-  set -e
+    local output status
+    set +e
+    output=$(
+        PATH="${stub_dir}:${PATH}" \
+            PHASE="$phase" PROJECT=musterproject REGION=europe-west3 SERVICE="$service" \
+            TAG_EPOCH="$tag_epoch" WRITES_ACKNOWLEDGED="$ack" \
+            STUB_DRY_RUN="$dry" STUB_SERVICE_MISSING="$missing" STUB_SERVICE_NAME="$service" \
+            bash "$gate" 2>&1
+    )
+    status=$?
+    set -e
 
-  checks=$((checks + 1))
+    checks=$((checks + 1))
 
-  if [ "$status" != "$want" ]; then
-    printf 'FAIL %s: exit %d, want %d\n%s\n\n' "$name" "$status" "$want" "$output"
-    failures=$((failures + 1))
-    return
-  fi
-
-  local expected
-  for expected in "$@"; do
-    case "$output" in
-      *"$expected"*) ;;
-      *)
-        printf 'FAIL %s: output does not mention %s\n%s\n\n' "$name" "$expected" "$output"
+    if [ "$status" != "$want" ]; then
+        printf 'FAIL %s: exit %d, want %d\n%s\n\n' "$name" "$status" "$want" "$output"
         failures=$((failures + 1))
         return
-        ;;
-    esac
-  done
+    fi
 
-  printf 'ok   %s\n' "$name"
+    local expected
+    for expected in "$@"; do
+        case "$output" in
+            *"$expected"*) ;;
+            *)
+                printf 'FAIL %s: output does not mention %s\n%s\n\n' "$name" "$expected" "$output"
+                failures=$((failures + 1))
+                return
+                ;;
+        esac
+    done
+
+    printf 'ok   %s\n' "$name"
 }
 
 echo "# the gate proceeds only when the service cannot write, or a fresh acknowledgement says so"
