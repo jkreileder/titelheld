@@ -84,7 +84,7 @@ jobs:
           # test step then races the emulator's ~15 s JVM startup — losing
           # intermittently, in a way that looks unrelated to the change.
           for _ in $(seq 1 90); do
-            if docker logs firestore-emulator 2>&1 | grep -q "Dev App Server is now running"; then
+            if grep -q "Dev App Server is now running" < <(docker logs firestore-emulator 2>&1); then
               echo "emulator ready"
               exit 0
             fi

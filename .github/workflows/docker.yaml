@@ -123,7 +123,7 @@ jobs:
           # architecture, a segfault. Requiring the actual configuration error
           # is what makes this a test of failing closed rather than a test of
           # failing.
-          if ! printf '%s' "$output" | grep -q 'load configuration'; then
+          if ! grep -q 'load configuration' <<<"$output"; then
             echo "::error::the image failed, but not with a configuration error:"
             printf '%s\n' "$output"
             exit 1

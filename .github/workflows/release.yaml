@@ -82,7 +82,7 @@ jobs:
 
           # Final SemVer only. A pre-release or build-metadata tag would deploy
           # to the one production service, so refuse it rather than guess.
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then
             echo "::error::Refusing to release non-final version '$version' from tag $TAG"
             exit 1
           fi
@@ -107,7 +107,7 @@ jobs:
           # the tagger's timezone.
           epoch=$(git for-each-ref "refs/tags/${TAG}" --format='%(taggerdate:unix)')
 
-          if ! printf '%s' "$epoch" | grep -Eq '^[0-9]+$'; then
+          if ! grep -Eq '^[0-9]+$' <<<"$epoch"; then
             echo "::error::could not read a tagger date from ${TAG}; got '${epoch}'"
             exit 1
           fi
@@ -158,7 +158,7 @@ jobs:
 
           # The section exists but still carries the placeholder date, so the
           # release notes were never written. Date it before tagging.
-          if printf '%s' "$heading" | grep -qi 'unreleased'; then
+          if grep -qi 'unreleased' <<<"$heading"; then
             echo "::error::CHANGELOG.md still marks $TAG as Unreleased: $heading"
             exit 1
           fi
