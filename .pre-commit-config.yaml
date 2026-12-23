@@ -15,11 +15,12 @@ repos:
   # exactly; the pinned linter version lives in the Makefile.
   - repo: local
     hooks:
-      - id: gofmt
-        name: gofmt
-        entry: gofmt -l -w
+      - id: go-fmt
+        name: golangci-lint fmt
+        entry: make fmt
         language: system
         types: [go]
+        pass_filenames: false
         require_serial: true
       - id: go-vet
         name: go vet

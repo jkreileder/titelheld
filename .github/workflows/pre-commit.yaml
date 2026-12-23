@@ -62,4 +62,4 @@ jobs:
         env:
           # The local Go hooks duplicate the dedicated go.yaml workflow, which
           # runs them against a properly set-up toolchain.
-          SKIP: gofmt,go-vet,golangci-lint
+          SKIP: go-fmt,go-vet,golangci-lint

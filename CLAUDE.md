@@ -257,7 +257,7 @@ the `spike/route-cells` *branch* while working on it.
 
 ## CI and quality gates
 
-- `go.yaml` — build, race tests with coverage, `go mod tidy -diff`, golangci-lint, gofmt check,
+- `go.yaml` — build, race tests with coverage, `go mod tidy -diff`, golangci-lint, format check,
   govulncheck, and the Codecov upload (isolated in its own job).
 - Additional workflows cover CodeQL (Go and Actions), dependency review, OpenSSF Scorecard,
   TruffleHog secret scanning, pre-commit hooks, PR-title validation and test-result publication.
