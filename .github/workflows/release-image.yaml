@@ -61,6 +61,15 @@ jobs:
       digest: ${{ steps.build-and-push.outputs.digest }}
       version: ${{ steps.meta.outputs.version }}
 
+    # The SBOM generator, pinned rather than left to buildx's floating default:
+    # it runs during the build, so it is as much a build input as the base
+    # images. Defined once here for the policy check and the build. Renovate
+    # keeps it in step with docker.yaml; see the custom manager in
+    # .github/renovate.json. The Docker Hub tag carries no leading v, unlike the
+    # GitHub release it is cut from.
+    env:
+      SBOM_GENERATOR: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -169,6 +178,20 @@ jobs:
           # cache — the same hermetic argument as the cache-free build below.
           cache-binary: false
 
+      # A normal build shows only that the policy accepts the images in use;
+      # these tests (Dockerfile_test.rego) show that it rejects everything else.
+      # They also fail when Dockerfile.rego is missing, which the check below does
+      # not notice.
+      - name: Test build policy
+        run: docker buildx policy test .
+
+      # Buildx loads Dockerfile.rego by itself, but build-push-action has no input
+      # for --policy strict=true, which fails when the policy cannot be applied
+      # instead of building without it. A --call=check run resolves every image in
+      # strict mode, so an unpinned or unlisted one fails here before the build.
+      - name: Check build policy
+        run: docker buildx build --call=check --policy strict=true --sbom "$SBOM_GENERATOR" .
+
       # A release build is hermetic: nothing is restored from anywhere. There
       # is no cache-from or cache-to, so no layer comes from a previous run;
       # cache-binary is false above, so the builder binary is fetched fresh;
@@ -214,12 +237,8 @@ jobs:
           # attest job produces — but it is what a consumer inspecting the
           # image in the registry actually reads.
           provenance: mode=max,version=v1
-          # Pin the SBOM generator rather than letting buildx pull its default
-          # by a floating tag: it runs during the build, so it is as much a
-          # build input as the base images. Renovate keeps it current; see the
-          # custom manager in .github/renovate.json. Note the Docker Hub tag
-          # carries no leading v, unlike the GitHub release it is cut from.
-          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          # Pinned in the job's env, which the build policy check shares.
+          sbom: ${{ env.SBOM_GENERATOR }}
 
   attest:
     name: Attest

@@ -265,6 +265,10 @@ the `spike/route-cells` *branch* while working on it.
   applies. A fork's pull request gets `fmt -check` only. `docker.yaml` builds the image on every PR
   and push to main, scans it with Grype, and publishes nothing. `rescan.yaml` rebuilds the newest
   released final tag daily and rescans it, and fails on any fixable finding.
+- `Dockerfile.rego` is a buildx build policy: every image the Dockerfile build pulls (base images,
+  the `# syntax=` frontend, the SBOM generator) must come from its allowlisted repositories and be
+  pinned by digest. A new image repository must be added there. The BuildKit driver and the
+  Firestore emulator are outside it. Run `docker buildx policy test .` after changing it.
 - `release.yaml` verifies the tag and the changelog, calls `release-image.yaml` to build and attest
   the image once, and deploys that **digest** to Cloud Run through Workload Identity Federation —
   no exported service-account key exists. Build and attest share one reusable file because signed

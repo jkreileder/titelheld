@@ -20,5 +20,5 @@ switch_case_indent = true
 indent_style = space
 indent_size = 2
 
-[{*.go,go.mod,Makefile}]
+[{*.go,*.rego,go.mod,Makefile}]
 indent_style = tab
