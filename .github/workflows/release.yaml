@@ -96,6 +96,12 @@ jobs:
 
           echo "Releasing $TAG (version $version)."
 
+      # The logic is a script so that release-logic.yaml can execute it.
+      - name: Verify the tagged commit is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash .github/scripts/tag-on-main.sh
+
       - name: Read the tag's timestamp
         id: tag_epoch
         env:

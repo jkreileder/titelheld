@@ -7,9 +7,10 @@
 # deployed passed every hook. Both were caught by review, twice, which is not a
 # mechanism.
 #
-# So the gate lives in a script this runs against a stubbed gcloud, and the
-# draft condition is read out of release.yaml and evaluated over every
-# combination of job results.
+# So the gate lives in a script this runs against a stubbed gcloud, the check
+# that a tag is on main runs against throwaway repositories, and the draft
+# condition is read out of release.yaml and evaluated over every combination of
+# job results.
 name: Release logic
 
 on:
@@ -50,6 +51,11 @@ jobs:
       # WRITES_ACKNOWLEDGED again, fails here.
       - name: The writes gate decides correctly
         run: bash .github/scripts/tests/writes-gate-test.sh
+
+      # Runs the script release.yaml calls against throwaway repositories, with
+      # tags it must accept and tags it must refuse.
+      - name: The tag check accepts only commits on main
+        run: bash .github/scripts/tests/tag-on-main-test.sh
 
       # Reads the draft-release condition out of release.yaml and evaluates it
       # over every combination of job results and the bootstrap variable.
