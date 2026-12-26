@@ -32,11 +32,14 @@ MAX_SUMMARY_BYTES = 900_000
 MAX_SUMMARY_OUTPUT = 2000
 
 MESSAGE = re.compile(r"\s*(?P<file>[^\n]+?\.go):(?P<line>\d+): (?P<text>.*)", re.DOTALL)
-# Go leaves out the offset for an inlined function.
-FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+)?\s*$")
+# Go leaves out the offset for an inlined function, and adds registers to it
+# for a fatal error of the runtime.
+FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+.*)?\s*$")
 # Not anchored: a test may have printed something without a line feed before.
-CRASH = re.compile(r"(?:panic|fatal error): ")
+CRASH = re.compile(r"(?:panic|fatal error|SIGQUIT): ")
 GOROUTINE = re.compile(r"\s*goroutine \d+ .*\[")
+# Stands for a sign that the test binary still runs. Adds nothing when joined.
+ALIVE = ""
 
 
 @dataclass
@@ -125,6 +128,14 @@ def relative(path: str, root: str) -> str:
     return path.removeprefix(prefix) if path.startswith(prefix) else ""
 
 
+def alive(event: dict[str, str]) -> bool:
+    """Report whether a test started or ended, or all of them passed."""
+    return event.get("Action") == "run" or (
+        event.get("OutputType") == "frame"
+        and event.get("Output", "").lstrip().startswith(("===", "---", "PASS"))
+    )
+
+
 def read(lines: list[str]) -> list[Result]:
     """Collect the event stream into one result per test and package.
 
@@ -146,6 +157,8 @@ def read(lines: list[str]) -> list[Result]:
         result.add(event)
         stream = streams.setdefault(result.package, [])
         stream += [(result, text) for text in result.output[before:]]
+        if alive(event):
+            stream.append((result, ALIVE))
 
     died = [
         r
@@ -170,12 +183,17 @@ def crash(
     made = Result(package, action="fail", crashed=True)
     start = crash_start([text for _, text in stream])
     if start is None:
-        # os.Exit or log.Fatal: whatever the test that was running said last.
+        # os.Exit, log.Fatal or killed. Which test did it is only known when a
+        # single one was running, not counting the parents of its subtests.
         running = [r for r in results if r.package == package and r.test]
         running = [r for r in running if not r.action]
-        if running:
-            made.test = running[-1].test
-        made.output = [text for r, text in stream if not running or r is running[-1]]
+        parents = {r.test.rpartition("/")[0] for r in running}
+        leaves = [r for r in running if r.test not in parents]
+        if len(leaves) == 1:
+            made.test, running = leaves[0].test, leaves
+        # With none running, TestMain did it, not a test that passed.
+        said = [(r, t) for r, t in stream if r in running or not running]
+        made.output = [t for r, t in said if r.action != "pass"]
         return made
 
     carrier, text = stream[start]
@@ -192,12 +210,14 @@ def crash(
 def crash_start(texts: list[str]) -> int | None:
     """Return the index of the line that gives the reason for a crash.
 
-    A stack follows it, which tells it from a test's own output. The last such
-    line counts, because the binary died of that one.
+    A stack follows it, and after that no test starts or ends, which tells it
+    from what a test logged itself. Other threads may still start tests between
+    the two. The last such line counts, because the binary died of that one.
     """
+    living = max((i for i, text in enumerate(texts) if text == ALIVE), default=-1)
     stacks = [i for i, text in enumerate(texts) if GOROUTINE.match(text)]
     reasons = [i for i, text in enumerate(texts) if CRASH.search(text)]
-    reasons = [i for i in reasons if stacks and i < stacks[-1]]
+    reasons = [i for i in reasons if next((s for s in stacks if s > i), -1) > living]
     if not reasons:
         return None
     start = reasons[-1]
@@ -300,6 +320,8 @@ def summary(results: list[Result], failed: list[Result]) -> str:
     parts = [f"### Test results\n\n{totals}"]
     if broken := [r.package for r in results if not r.test and r.build_failed]:
         parts.append(f"{len(broken)} packages failed to build; see the job log.")
+    if not any(r.action for r in results):
+        parts.append("No test finished; see the job log.")
     size = 0
     for index, result in enumerate(failed):
         name = html.escape(f"{result.package} {result.test}".strip())

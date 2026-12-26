@@ -129,13 +129,13 @@ class ReportTest(unittest.TestCase):
     def test_panic_uses_first_frame_in_the_repository(self) -> None:
         lines, _ = report(
             event("run", "TestA"),
+            event("run", "TestBystander"),
             *crashing(
                 "TestA",
                 "\t/usr/go/src/testing/testing.go:9 +0x1f\n",
                 f"\t{ROOT}/a.go:7 +0x2e\n",
                 f"\t{ROOT}/b.go:8 +0x2e\n",
             ),
-            event("run", "TestBystander"),
             died(),
         )
         self.assertEqual(len(lines), 1)
@@ -271,6 +271,76 @@ class ReportTest(unittest.TestCase):
                 "::error file=a_test.go,line=4,title=TestA::bad",
             ],
         )
+
+    def test_exit_among_parallel_tests_blames_none(self) -> None:
+        lines, _ = report(
+            event("run", "TestA"),
+            event("run", "TestB"),
+            event("output", "TestA", "fatal reason\n"),
+            event("output", "TestB", "working\n"),
+            died(),
+        )
+        title = PKG.replace(":", "%3A")
+        self.assertEqual(lines, [f"::error title={title}::fatal reason%0Aworking"])
+
+    def test_exit_in_a_subtest_does_not_count_its_parent(self) -> None:
+        lines, _ = report(
+            event("run", "TestA"),
+            event("run", "TestA/sub"),
+            event("output", "TestA/sub", "fatal reason\n"),
+            died(),
+        )
+        self.assertEqual(lines, ["::error title=TestA/sub::fatal reason"])
+
+    def test_logged_stack_is_not_the_reason_for_a_later_exit(self) -> None:
+        signs_of_life = {
+            "a test starts": event("run", "TestB"),
+            "a test ends": event("output", "TestA", "--- PASS: TestA\n", "frame"),
+            "all passed": event("output", output="PASS\n", kind="frame"),
+        }
+        for name, sign in signs_of_life.items():
+            with self.subTest(name):
+                lines, _ = report(
+                    *crashing("TestA", f"\t{ROOT}/a.go:7 +0x2e\n"),
+                    event("pass", "TestA"),
+                    sign,
+                    event("output", "TestB", "fatal reason\n"),
+                    died(),
+                )
+                self.assertNotIn("file=", lines[0])
+                self.assertTrue(lines[0].endswith("fatal reason"))
+
+    def test_exit_of_test_main_is_not_blamed_on_a_passed_test(self) -> None:
+        lines, _ = report(
+            *crashing("TestA", f"\t{ROOT}/a.go:7 +0x2e\n"),
+            event("pass", "TestA"),
+            event("output", output="PASS\n", kind="frame"),
+            event("output", output="leaked goroutine\n"),
+            died(),
+        )
+        self.assertEqual(lines, [f"::error title={PKG}::leaked goroutine"])
+
+    def test_runtime_dump_is_located_and_keeps_its_reason(self) -> None:
+        for reason in ("fatal error: stack overflow", "SIGQUIT: quit"):
+            with self.subTest(reason):
+                lines, _ = report(
+                    event("output", "TestA", f"{reason}\n"),
+                    event("output", "TestA", "goroutine 7 gp=0x1 m=0 [running]:\n"),
+                    event("output", "TestA", f"\t{ROOT}/a.go:7 +0x2e fp=0x1 pc=0x2\n"),
+                    event("output", "TestA", "x\n" * 9000),
+                    died(),
+                )
+                self.assertTrue(
+                    lines[0].startswith(
+                        f"::error file=a.go,line=7,title=TestA::{reason}"
+                    )
+                )
+
+    def test_run_without_any_test_says_so(self) -> None:
+        _, text = report(raw="")
+        self.assertIn("No test finished", text)
+        _, text = report(event("pass", "TestA"))
+        self.assertNotIn("No test finished", text)
 
     def test_crash_comes_before_other_failures(self) -> None:
         many = [
