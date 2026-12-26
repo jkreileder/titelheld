@@ -248,6 +248,10 @@ def crashed_test(carrier: Result, texts: list[str], tests: list[Result]) -> str:
     top = carrier.test.partition("/")[0]
     if owners and top not in owners:
         return ""
+    # A panic fails its subtest and the parents, and is filed under a parent. A
+    # subtest that failed on its own looks the same, so no subtest is certain.
+    if any(r.action == "fail" and r.test.startswith(top + "/") for r in tests):
+        return top if owners else ""
     # The tests that could be meant: the carrier and those still running.
     pool = [r for r in tests if r is carrier or not r.action]
     if owners:

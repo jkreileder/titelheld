@@ -393,6 +393,18 @@ class ReportTest(unittest.TestCase):
                 [in_b],
                 "TestB/1",
             ),
+            "a subtest failed, its sibling still runs": (
+                [running[1], *subtests, event("fail", "TestB/1")],
+                "TestB",
+                [in_b],
+                "TestB",
+            ),
+            "a subtest failed, the stack names none": (
+                [running[1], *subtests, event("fail", "TestB/1")],
+                "TestB",
+                [],
+                PKG,
+            ),
             "TestMain is no test": (
                 running[:1],
                 "TestA",
