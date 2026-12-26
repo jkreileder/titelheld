@@ -10,6 +10,7 @@ config.local.yaml
 # Test and coverage reports
 coverage.out
 coverage.html
+test-results.json
 test-results.xml
 
 # Local credentials and environment. Secrets belong outside the tree entirely
