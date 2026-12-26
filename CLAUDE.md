@@ -258,9 +258,11 @@ the `spike/route-cells` *branch* while working on it.
 ## CI and quality gates
 
 - `go.yaml` — build, race tests with coverage, `go mod tidy -diff`, golangci-lint, format check,
-  govulncheck, and the Codecov upload (isolated in its own job).
+  govulncheck, and the Codecov upload (isolated in its own job). Failing tests are annotated in the
+  diff and listed in the job summary by `.github/scripts/test-report.py`; run `make test-report`
+  after changing it.
 - Additional workflows cover CodeQL (Go and Actions), dependency review, OpenSSF Scorecard,
-  TruffleHog secret scanning, pre-commit hooks, PR-title validation and test-result publication.
+  TruffleHog secret scanning, pre-commit hooks and PR-title validation.
 - `terraform.yaml` formats, validates and lints `infra/`; it holds no credentials and never
   applies. A fork's pull request gets `fmt -check` only. `docker.yaml` builds the image on every PR
   and push to main, scans it with Grype, and publishes nothing. `rescan.yaml` rebuilds the newest
