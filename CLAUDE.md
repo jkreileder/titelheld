@@ -269,8 +269,12 @@ the `spike/route-cells` *branch* while working on it.
   released final tag daily and rescans it, and fails on any fixable finding.
 - `Dockerfile.rego` is a buildx build policy: every image the Dockerfile build pulls (base images,
   the `# syntax=` frontend, the SBOM generator) must come from its allowlisted repositories and be
-  pinned by digest. A new image repository must be added there. The BuildKit driver and the
-  Firestore emulator are outside it. Run `docker buildx policy test .` after changing it.
+  pinned by digest. Docker's own images must also be signed by its builder; the workflows check
+  BuildKit against the same policy before starting it. A new image repository must be added there.
+  The Firestore emulator is outside it. Run `docker buildx policy test .` after changing it.
+- `.github/scripts/verify-base-image.sh` checks Google's signature on the distroless base image with
+  cosign, on every PR and again before a release build. The `golang` image has no signature either
+  check can read, so only its digest is pinned. `rescan.yaml` verifies no signatures.
 - `release.yaml` verifies the tag and the changelog, calls `release-image.yaml` to build and attest
   the image once, and deploys that **digest** to Cloud Run through Workload Identity Federation —
   no exported service-account key exists. Build and attest share one reusable file because signed

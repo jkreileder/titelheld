@@ -8,9 +8,9 @@
 # mechanism.
 #
 # So the gate lives in a script this runs against a stubbed gcloud, the check
-# that a tag is on main runs against throwaway repositories, and the draft
-# condition is read out of release.yaml and evaluated over every combination of
-# job results.
+# that a tag is on main runs against throwaway repositories, the base image check
+# runs against a stubbed cosign, and the draft condition is read out of
+# release.yaml and evaluated over every combination of job results.
 name: Release logic
 
 on:
@@ -56,6 +56,11 @@ jobs:
       # tags it must accept and tags it must refuse.
       - name: The tag check accepts only commits on main
         run: bash .github/scripts/tests/tag-on-main-test.sh
+
+      # Runs the script docker.yaml and release-image.yaml call, with a stubbed
+      # cosign that knows one signed image.
+      - name: The base image check accepts only signed images
+        run: bash .github/scripts/tests/verify-base-image-test.sh
 
       # Reads the draft-release condition out of release.yaml and evaluates it
       # over every combination of job results and the bootstrap variable.
