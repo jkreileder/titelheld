@@ -27,12 +27,13 @@ from pathlib import Path
 # The runner keeps ten errors per step and silently drops the rest.
 MAX_ANNOTATIONS = 10
 MAX_MESSAGE = 4000
-# A step summary over 1 MiB is discarded whole.
-MAX_SUMMARY_FAILURES = 100
+# A step summary over 1 MiB is discarded whole, so stay clear of that.
+MAX_SUMMARY_BYTES = 900_000
 MAX_SUMMARY_OUTPUT = 2000
 
 MESSAGE = re.compile(r"\s*(?P<file>[^\n]+?\.go):(?P<line>\d+): (?P<text>.*)", re.DOTALL)
 FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+) \+0x")
+CRASH = ("panic: ", "fatal error: ")
 
 
 @dataclass
@@ -53,6 +54,7 @@ class Result:
     test: str = ""
     action: str = ""
     build_failed: bool = False
+    crashed: bool = False
     output: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -75,10 +77,17 @@ class Result:
 
     def frame(self, root: str) -> tuple[str, str]:
         """Return the first stack frame inside the repository, if any."""
+        caller = ""
         for text in self.output:
             match = FRAME.match(text)
-            if match and (path := relative(match["file"], root)):
+            # TestMain is on the stack of every test it runs.
+            if (
+                match
+                and ".TestMain(" not in caller
+                and (path := relative(match["file"], root))
+            ):
                 return path, match["line"]
+            caller = text
         return "", ""
 
     def notes(self, root: str) -> list[Note]:
@@ -91,8 +100,14 @@ class Result:
                 notes.append(Note(title, match["text"], path, match["line"]))
             else:
                 notes.append(Note(title, error, *self.frame(root)))
-        # A panic, a data race or a timeout has a stack instead of a message.
-        return notes or [Note(title, "".join(self.output), *self.frame(root))]
+        # A crash has a stack instead of a message.
+        return notes or [Note(title, self.detail(MAX_MESSAGE), *self.frame(root))]
+
+    def detail(self, limit: int) -> str:
+        """Return the output, cut so that what went wrong survives."""
+        text = "".join(self.output)
+        # A crash starts with its reason. Otherwise the end says most.
+        return text[:limit] if text.startswith(CRASH) else text[-limit:]
 
 
 def relative(path: str, root: str) -> str:
@@ -102,8 +117,14 @@ def relative(path: str, root: str) -> str:
 
 
 def read(lines: list[str]) -> list[Result]:
-    """Collect the event stream into one result per test and package."""
+    """Collect the event stream into one result per test and package.
+
+    A crash becomes a result of its own, last. Go files its output under
+    whichever test it saw last, which may be one that passed, and spreads it
+    over several when tests run in parallel.
+    """
     results: dict[tuple[str, str], Result] = {}
+    crashes: dict[str, tuple[Result, Result]] = {}
     for line in lines:
         try:
             event = json.loads(line)
@@ -111,52 +132,74 @@ def read(lines: list[str]) -> list[Result]:
             continue  # the stream may be cut short
         if not isinstance(event, dict) or "Package" not in event:
             continue
-        key = event["Package"], event.get("Test", "")
-        results.setdefault(key, Result(*key)).add(event)
+
+        package = event["Package"]
+        key = package, event.get("Test", "")
+        result = results.setdefault(key, Result(*key))
+        if event.get("Action") == "output" and event.get("OutputType") != "frame":
+            text = event.get("Output", "")
+            if package not in crashes and text.startswith(CRASH):
+                crashes[package] = result, Result(package, action="fail")
+            if package in crashes:
+                crashes[package][1].output.append(text)
+                continue
+        result.add(event)
+
+    for package, (carrier, crash) in crashes.items():
+        if results.get((package, ""), carrier).action != "fail":
+            # The package passed: a test only printed something that looks alike.
+            carrier.output += crash.output
+            continue
+        # A test that passed is not the one that crashed.
+        crash.test = "" if carrier.action == "pass" else carrier.test
+        crash.crashed = True
+        results[package, "\0crash"] = crash
     return list(results.values())
 
 
 def failures(results: list[Result], root: str) -> list[Result]:
-    """Return what failed, without parents and packages that only relay it."""
+    """Return what failed, without results that only relay another's failure."""
     packages = {r.package for r in results if not r.test and r.action == "fail"}
-    failed = [
-        r
-        for r in results
-        if r.test
-        and (
-            r.action == "fail"
-            # Cut short by a panic or a timeout. A test that was merely running
-            # alongside has neither a message nor a stack.
-            or (
-                not r.action
-                and r.package in packages
-                and (r.errors or r.frame(root)[0])
-            )
-        )
-    ]
-    names = [(r.package, r.test) for r in failed]
+    crashed = {r.package for r in results if r.crashed}
+
+    def failed(result: Result) -> bool:
+        if result.crashed:
+            return True
+        if not result.test or result.package not in packages:
+            return False
+        speaks = bool(result.errors or result.frame(root)[0])
+        if result.package in crashed or not result.action:
+            # The crash is reported by itself. It leaves other tests unfinished
+            # or failed without a word, and those are not at fault.
+            return speaks and result.action not in {"pass", "skip"}
+        return result.action == "fail"
+
+    tests = [r for r in results if failed(r)]
 
     def relays(result: Result) -> bool:
         return (
-            not result.errors
+            not result.crashed
+            and not result.errors
             and not result.frame(root)[0]
             and any(
-                package == result.package and test.startswith(result.test + "/")
-                for package, test in names
+                r.package == result.package and r.test.startswith(result.test + "/")
+                for r in tests
             )
         )
 
     # Failed without a failing test: TestMain, os.Exit. Build and vet errors are
     # left to the problem matcher that setup-go registers.
+    reported = {r.package for r in tests}
     silent = [
         r
         for r in results
         if not r.test
+        and not r.crashed
         and r.action == "fail"
         and not r.build_failed
-        and not any(package == r.package for package, _ in names)
+        and r.package not in reported
     ]
-    return [r for r in failed if not relays(r)] + silent
+    return [r for r in tests if not relays(r)] + silent
 
 
 def escape(text: str) -> str:
@@ -201,15 +244,23 @@ def summary(results: list[Result], failed: list[Result]) -> str:
     parts = [f"### Test results\n\n{totals}"]
     if broken := [r.package for r in results if not r.test and r.build_failed]:
         parts.append(f"{len(broken)} packages failed to build; see the job log.")
-    for result in failed[:MAX_SUMMARY_FAILURES]:
+    size = 0
+    for index, result in enumerate(failed):
         name = html.escape(f"{result.package} {result.test}".strip())
-        body = html.escape("".join(result.output)[:MAX_SUMMARY_OUTPUT])
-        parts.append(
+        # The messages first, so that a chatty test cannot push them out.
+        body = "".join(result.errors)[:MAX_SUMMARY_OUTPUT]
+        if body:
+            body += "\nEnd of the output:\n"
+        body = html.escape(body + result.detail(MAX_SUMMARY_OUTPUT))
+        part = (
             f"<details><summary><code>{name}</code></summary>\n\n"
             f"<pre>{body}</pre>\n</details>"
         )
-    if len(failed) > MAX_SUMMARY_FAILURES:
-        parts.append(f"{len(failed) - MAX_SUMMARY_FAILURES} more; see the job log.")
+        size += len(part.encode())
+        if size > MAX_SUMMARY_BYTES:
+            parts.append(f"{len(failed) - index} more; see the job log.")
+            break
+        parts.append(part)
     return "\n\n".join(parts) + "\n"
 
 
@@ -220,7 +271,8 @@ def main() -> None:
         print(f"{events} does not exist: the tests did not start.")
         return
 
-    results = read(events.read_text(encoding="utf-8", errors="replace").splitlines())
+    # Not splitlines, which also splits at characters JSON leaves unescaped.
+    results = read(events.read_text(encoding="utf-8", errors="replace").split("\n"))
     failed = failures(results, root)
     for command in annotations(failed, root):
         print(command)

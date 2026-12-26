@@ -102,9 +102,6 @@ jobs:
           docker logs firestore-emulator
           exit 1
 
-      - name: Test the report script
-        run: make test-report
-
       # Via make so CI and the local target cannot drift; gotestsum wraps the
       # same `go test` run and additionally writes the JUnit report that
       # Codecov's test analytics consumes.
@@ -115,10 +112,15 @@ jobs:
 
       # Annotates failing tests in the diff and writes the run's summary. Both
       # work without write permissions, and so for a fork's pull request too. A
-      # step of its own, because the runner limits annotations per step.
+      # step of its own, because the runner limits annotations per step. It only
+      # reports: the step above decides whether the job passes.
       - name: Report test results
         if: ${{ !cancelled() }}
+        continue-on-error: true
         run: python3 .github/scripts/test-report.py test-results.json "$GITHUB_WORKSPACE"
+
+      - name: Test the report script
+        run: make test-report
 
       # The emulator tests skip by design when FIRESTORE_EMULATOR_HOST is
       # unset, and a suite of skips is indistinguishable from a suite of passes.
