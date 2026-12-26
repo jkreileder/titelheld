@@ -17,27 +17,31 @@ unsigned_repos := {
 }
 
 # Repositories whose images must be signed by Docker's builder, with the source
-# repository each must be built from: the `# syntax=` frontend, the SBOM
-# generator that release-image.yaml passes to buildx, and BuildKit itself, which
-# the workflows check before starting it.
+# repository each must be built from and what its release tags have in front of
+# the image's tag: the `# syntax=` frontend, the SBOM generator that
+# release-image.yaml passes to buildx, and BuildKit itself, which the workflows
+# check before starting it.
 signed_repos := {
-	"docker.io/docker/buildkit-syft-scanner": "https://github.com/docker/buildkit-syft-scanner",
-	"docker.io/docker/dockerfile": "https://github.com/moby/buildkit",
-	"docker.io/moby/buildkit": "https://github.com/moby/buildkit",
+	"docker.io/docker/buildkit-syft-scanner": {"source": "https://github.com/docker/buildkit-syft-scanner", "tag_prefix": "v"},
+	"docker.io/docker/dockerfile": {"source": "https://github.com/moby/buildkit", "tag_prefix": "dockerfile/"},
+	"docker.io/moby/buildkit": {"source": "https://github.com/moby/buildkit", "tag_prefix": ""},
 }
 
 allowed_repo if input.image.fullRepo in unsigned_repos
 
 allowed_repo if signed_repos[input.image.fullRepo]
 
-# buildx lists only signatures it has verified against Sigstore.
+# buildx lists only signatures it has verified against Sigstore. The builder
+# signs branch builds too, so the release has to be the one the tag names.
 signed if {
+	expected := signed_repos[input.image.fullRepo]
 	some signature in input.image.signatures
 	signature.kind == "docker-github-builder"
 	signature.signer.issuer == "https://token.actions.githubusercontent.com"
 	startswith(signature.signer.buildSignerURI, "https://github.com/docker/github-builder/.github/workflows/")
 	signature.signer.runnerEnvironment == "github-hosted"
-	signature.signer.sourceRepositoryURI == signed_repos[input.image.fullRepo]
+	signature.signer.sourceRepositoryURI == expected.source
+	signature.signer.sourceRepositoryRef == sprintf("refs/tags/%s%s", [expected.tag_prefix, input.image.tag])
 }
 
 allow if input.local
@@ -70,7 +74,7 @@ deny_msg contains msg if {
 	not allow
 	input.image.isCanonical
 	expected := signed_repos[input.image.fullRepo]
-	msg := sprintf("image %s is not signed by Docker's builder for %s", [input.image.ref, expected])
+	msg := sprintf("image %s is not signed by Docker's builder for that release of %s", [input.image.ref, expected.source])
 }
 
 deny_msg contains msg if {
