@@ -89,31 +89,6 @@
         },
         {
             "customType": "regex",
-            "datasourceTemplate": "github-releases",
-            "depNameTemplate": "hashicorp/terraform",
-            "description": "Keep the Terraform version used by CI in step with the one developers run.",
-            "extractVersionTemplate": "^v(?<version>.*)$",
-            "managerFilePatterns": [
-                ".github/workflows/terraform.yaml"
-            ],
-            "matchStrings": [
-                "terraform_version: (?<currentValue>[0-9.]+)"
-            ]
-        },
-        {
-            "customType": "regex",
-            "datasourceTemplate": "github-releases",
-            "depNameTemplate": "terraform-linters/tflint",
-            "description": "Keep the tflint version used by CI current.",
-            "managerFilePatterns": [
-                ".github/workflows/terraform.yaml"
-            ],
-            "matchStrings": [
-                "tflint_version: (?<currentValue>v[0-9.]+)"
-            ]
-        },
-        {
-            "customType": "regex",
             "datasourceTemplate": "docker",
             "description": "Pin moby/buildkit (setup-buildx-action driver image) by version + digest.",
             "managerFilePatterns": [
@@ -191,7 +166,7 @@
         },
         {
             "automerge": true,
-            "description": "Go dev tooling run via `go run <module>@<version>` (golangci-lint, govulncheck, gotestsum): never shipped, fully CI-gated. Scoped to the go datasource so it cannot also sweep in the custom managers that pin container images - those execute in CI or inside the release build and are reviewed by hand.",
+            "description": "Go dev tooling run via `go run <module>@<version>` (golangci-lint, govulncheck, gotestsum): never shipped, fully CI-gated. Scoped to the go datasource because other custom managers pin container images, which have rules of their own.",
             "groupName": "go-tooling",
             "matchDatasources": [
                 "go"
@@ -230,12 +205,13 @@
         },
         {
             "automerge": false,
-            "description": "Go module majors change the import path and usually the API, so they are reviewed by hand, the indirect ones included, which the rule above matches without an update type.",
+            "description": "Go module majors change the import path and usually the API, and a replacement swaps the module for another, so both are reviewed by hand, the indirect ones included, which the rule above matches without an update type.",
             "matchManagers": [
                 "gomod"
             ],
             "matchUpdateTypes": [
-                "major"
+                "major",
+                "replacement"
             ]
         },
         {
@@ -298,14 +274,16 @@
         },
         {
             "automerge": true,
-            "description": "The Terraform CLI, tflint and its ruleset as CI uses them: they only format, validate and lint, in a job without credentials. The Terraform workflow is not a required check, because it runs only when its paths change, so GitHub's automerge would not wait for it. With platformAutomerge off Renovate merges the pull request itself, and it waits for every check.",
+            "description": "The Terraform CLI, tflint, its ruleset and their setup actions: they only format, validate and lint, in a job without credentials. Renovate's github-actions manager reads the CLI versions from the setup actions' inputs, so this overrides the github-actions rule. The Terraform workflow is not a required check, because it runs only when its paths change, so GitHub's automerge would not wait for it. With platformAutomerge off Renovate merges the pull request itself, and it waits for every check.",
             "groupName": "terraform-tooling",
             "matchManagers": [
-                "custom.regex",
+                "github-actions",
                 "tflint-plugin"
             ],
             "matchPackageNames": [
+                "hashicorp/setup-terraform",
                 "hashicorp/terraform",
+                "terraform-linters/setup-tflint",
                 "terraform-linters/tflint",
                 "terraform-linters/tflint-ruleset-google"
             ],
