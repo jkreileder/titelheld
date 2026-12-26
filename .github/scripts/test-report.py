@@ -38,6 +38,8 @@ FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+.*)?\s*$
 # Not anchored: a test may have printed something without a line feed before.
 CRASH = re.compile(r"(?:panic|fatal error|SIGQUIT): ")
 GOROUTINE = re.compile(r"\s*goroutine \d+ .*\[")
+# A test function in a stack, also as the one that created a goroutine.
+OWNER = re.compile(r"\.((?:Test|Fuzz|Example|Benchmark)\w*)\b")
 # Stands for a sign that the test binary still runs. Adds nothing when joined.
 ALIVE = ""
 
@@ -64,6 +66,8 @@ class Result:
     finished: bool = False
     # Made up for a binary that died, and starting with the reason if known.
     crashed: bool = False
+    # The test that Go filed the crash under.
+    carrier: str = ""
     output: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -160,19 +164,31 @@ def read(lines: list[str]) -> list[Result]:
         if alive(event):
             stream.append((result, ALIVE))
 
-    died = [
-        r
-        for r in results.values()
-        if not r.test and r.action == "fail" and not (r.finished or r.build_failed)
-    ]
-    return list(results.values()) + [
-        crash(r.package, streams.get(r.package, []), list(results.values()))
-        for r in died
-    ]
+    made = []
+    for result in results.values():
+        if result.test or result.build_failed or result.action in {"pass", "skip"}:
+            continue
+        stream = streams.get(result.package, [])
+        # TestMain can still crash after the closing FAIL line, and a stream
+        # that was cut short can hold a crash too.
+        if (result.action == "fail" and not result.finished) or (
+            crash_start([text for _, text in stream]) is not None
+        ):
+            tests = [
+                r for r in results.values() if r.test and r.package == result.package
+            ]
+            made.append(crash(result.package, stream, tests))
+    return list(results.values()) + made
+
+
+def leaves(tests: list[Result]) -> list[Result]:
+    """Return the tests without the parents of others among them."""
+    parents = {r.test.rpartition("/")[0] for r in tests}
+    return [r for r in tests if r.test not in parents]
 
 
 def crash(
-    package: str, stream: list[tuple[Result, str]], results: list[Result]
+    package: str, stream: list[tuple[Result, str]], tests: list[Result]
 ) -> Result:
     """Return a result for a test binary that died, and take its output over.
 
@@ -184,27 +200,61 @@ def crash(
     start = crash_start([text for _, text in stream])
     if start is None:
         # os.Exit, log.Fatal or killed. Which test did it is only known when a
-        # single one was running, not counting the parents of its subtests.
-        running = [r for r in results if r.package == package and r.test]
-        running = [r for r in running if not r.action]
-        parents = {r.test.rpartition("/")[0] for r in running}
-        leaves = [r for r in running if r.test not in parents]
-        if len(leaves) == 1:
-            made.test, running = leaves[0].test, leaves
-        # With none running, TestMain did it, not a test that passed.
-        said = [(r, t) for r, t in stream if r in running or not running]
-        made.output = [t for r, t in said if r.action != "pass"]
+        # single one was running.
+        running = [r for r in tests if not r.action]
+        if len(last := leaves(running)) == 1:
+            made.test, running = last[0].test, last
+        names = {r.test for r in running}
+        # With none running, TestMain did it, not a test that passed. But the
+        # last words can be filed under a test that has just ended.
+        ended = max(
+            (i for i, (_, text) in enumerate(stream) if text == ALIVE), default=-1
+        )
+        made.output = [
+            text
+            for i, (r, text) in enumerate(stream)
+            if i > ended or (r.action != "pass" and (r.test in names or not names))
+        ]
         return made
 
     carrier, text = stream[start]
-    # A test that passed is not the one that crashed.
-    made.test = "" if carrier.action == "pass" else carrier.test
+    made.carrier = carrier.test
+    made.test = crashed_test(carrier, [text for _, text in stream[start:]], tests)
     match = CRASH.search(text)
     made.output = [text[match.start() if match else 0 :]]
     made.output += [text for _, text in stream[start + 1 :]]
     for result in {id(r): r for r, _ in stream[start:]}.values():
         result.output = [text for r, text in stream[:start] if r is result]
     return made
+
+
+def crashed_test(carrier: Result, texts: list[str], tests: list[Result]) -> str:
+    """Return the test that crashed, or nothing if that is not certain."""
+    # A test that passed is not the one that crashed.
+    if not carrier.test or carrier.action == "pass":
+        return ""
+
+    # The first stack is the one of the goroutine that crashed.
+    owners: set[str] = set()
+    stack = False
+    for text in texts:
+        if stack and not text.strip():
+            break
+        stack = stack or bool(GOROUTINE.match(text))
+        if stack:
+            owners.update(OWNER.findall(text))
+    owners.discard("TestMain")
+
+    top = carrier.test.partition("/")[0]
+    if owners and top not in owners:
+        return ""
+    # The tests that could be meant: the carrier and those still running.
+    pool = [r for r in tests if r is carrier or not r.action]
+    if owners:
+        pool = [r for r in pool if r.test.partition("/")[0] == top]
+    if len(last := leaves(pool)) == 1:
+        return last[0].test
+    return top if owners else ""
 
 
 def crash_start(texts: list[str]) -> int | None:
@@ -217,7 +267,10 @@ def crash_start(texts: list[str]) -> int | None:
     living = max((i for i, text in enumerate(texts) if text == ALIVE), default=-1)
     stacks = [i for i, text in enumerate(texts) if GOROUTINE.match(text)]
     reasons = [i for i, text in enumerate(texts) if CRASH.search(text)]
-    reasons = [i for i in reasons if next((s for s in stacks if s > i), -1) > living]
+    # Keep those whose next stack comes after the last sign of life.
+    before = max((i for i in stacks if i < living), default=-1)
+    end = stacks[-1] if stacks else -1
+    reasons = [i for i in reasons if before < i < end]
     if not reasons:
         return None
     start = reasons[-1]
@@ -248,13 +301,13 @@ def failures(results: list[Result], root: str) -> list[Result]:
             return True
         # A panic fails its test and the parents, which have nothing to add.
         crashed = crashes.get(result.package)
-        return bool(crashed and crashed.test) and (
-            result.test == crashed.test
+        return bool(crashed and crashed.carrier) and (
+            result.test == crashed.carrier
             or (
                 not result.output
                 and (
-                    result.test.startswith(crashed.test + "/")
-                    or crashed.test.startswith(result.test + "/")
+                    result.test.startswith(crashed.carrier + "/")
+                    or crashed.carrier.startswith(result.test + "/")
                 )
             )
         )

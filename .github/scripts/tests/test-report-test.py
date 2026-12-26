@@ -133,6 +133,7 @@ class ReportTest(unittest.TestCase):
             *crashing(
                 "TestA",
                 "\t/usr/go/src/testing/testing.go:9 +0x1f\n",
+                "example.com/repo.TestA(0x1)\n",
                 f"\t{ROOT}/a.go:7 +0x2e\n",
                 f"\t{ROOT}/b.go:8 +0x2e\n",
             ),
@@ -220,7 +221,9 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("::error title=TestA::panic: first"))
 
     def test_crash_survives_what_other_threads_still_print(self) -> None:
-        reason, *stack = crashing("TestA", f"\t{ROOT}/a.go:7 +0x2e\n")
+        reason, *stack = crashing(
+            "TestA", "example.com/repo.TestA(0x1)\n", f"\t{ROOT}/a.go:7 +0x2e\n"
+        )
         for name, late in {
             "a test starts": [event("run", "TestB")],
             "a test fails": [event("output", "TestB", "late\n", "error")],
@@ -319,6 +322,89 @@ class ReportTest(unittest.TestCase):
             died(),
         )
         self.assertEqual(lines, [f"::error title={PKG}::leaked goroutine"])
+
+    def test_crash_in_test_main_after_the_tests_is_reported(self) -> None:
+        lines, _ = report(
+            *failing("TestA", f"    {ROOT}/a_test.go:4: bad\n"),
+            event("output", output="FAIL\n", kind="frame"),
+            event("output", output="panic: teardown\n"),
+            event("output", output="goroutine 1 [running]:\n"),
+            died(),
+        )
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith(f"::error title={PKG}::panic: teardown"))
+        self.assertIn("title=TestA::bad", lines[1])
+
+    def test_last_words_filed_under_a_passed_test_are_kept(self) -> None:
+        lines, _ = report(
+            event("run", "TestA"),
+            event("run", "TestB"),
+            event("output", "TestB", "chatter\n"),
+            event("output", "TestB", "--- PASS: TestB\n", "frame"),
+            event("output", "TestB", "fatal reason\n"),
+            event("pass", "TestB"),
+            died(),
+        )
+        self.assertEqual(lines, ["::error title=TestA::fatal reason"])
+
+    def test_crash_in_a_stream_cut_short_is_reported(self) -> None:
+        lines, _ = report(event("start"), event("run", "TestA"), *crashing("TestA"))
+        self.assertTrue(lines[0].startswith("::error title=TestA::panic: boom"))
+        lines, _ = report(event("start"), event("run", "TestA"))
+        self.assertEqual(lines, [])
+
+    def test_crash_names_the_test_that_failed_with_it(self) -> None:
+        lines, _ = report(
+            event("run", "TestA"),
+            event("output", "TestA", "chatter\n"),
+            event("output", "TestA", "--- FAIL: TestA\n", "frame"),
+            *crashing("TestA"),
+            event("fail", "TestA"),
+            died(),
+        )
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error title=TestA::panic: boom"))
+
+    def test_logged_stacks_do_not_add_up_to_a_crash(self) -> None:
+        lines, _ = report(
+            *crashing("TestA"),
+            event("pass", "TestA"),
+            event("run", "TestB"),
+            event("output", "TestB", "goroutine 9 [running]:\n"),
+            event("output", "TestB", "fatal reason\n"),
+            died(),
+        )
+        self.assertTrue(lines[0].startswith("::error title=TestB::goroutine 9"))
+
+    def test_crash_names_a_test_only_if_certain(self) -> None:
+        running = [event("run", "TestA"), event("run", "TestB")]
+        subtests = [event("run", f"TestB/{n}") for n in (1, 2)]
+        in_a = "created by example.com/repo.TestA in goroutine 9\n"
+        in_b = "example.com/repo.TestB.func1()\n"
+        cases = {
+            "the stack names another test": (running, "TestB", [in_a], PKG),
+            "the stack names the carrier": (running, "TestB", [in_b], "TestB"),
+            "the stack names none": (running, "TestB", [], PKG),
+            "only a later stack names it": (running, "TestB", ["\n", in_b], PKG),
+            "one of several subtests": (subtests, "TestB/1", [in_b], "TestB"),
+            "the only subtest": (
+                running[:1] + subtests[:1],
+                "TestB/1",
+                [in_b],
+                "TestB/1",
+            ),
+            "TestMain is no test": (
+                running[:1],
+                "TestA",
+                ["example.com/repo.TestMain()\n"],
+                "TestA",
+            ),
+        }
+        for name, (before, carrier, stack, title) in cases.items():
+            with self.subTest(name):
+                lines, _ = report(*before, *crashing(carrier, *stack), died())
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].startswith(f"::error title={title}::panic"))
 
     def test_runtime_dump_is_located_and_keeps_its_reason(self) -> None:
         for reason in ("fatal error: stack overflow", "SIGQUIT: quit"):
