@@ -32,8 +32,11 @@ MAX_SUMMARY_BYTES = 900_000
 MAX_SUMMARY_OUTPUT = 2000
 
 MESSAGE = re.compile(r"\s*(?P<file>[^\n]+?\.go):(?P<line>\d+): (?P<text>.*)", re.DOTALL)
-FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+) \+0x")
-CRASH = ("panic: ", "fatal error: ")
+# Go leaves out the offset for an inlined function.
+FRAME = re.compile(r"\s+(?P<file>/.+\.go):(?P<line>\d+)(?: \+0x[0-9a-f]+)?\s*$")
+# Not anchored: a test may have printed something without a line feed before.
+CRASH = re.compile(r"(?:panic|fatal error): ")
+GOROUTINE = re.compile(r"\s*goroutine \d+ .*\[")
 
 
 @dataclass
@@ -54,6 +57,9 @@ class Result:
     test: str = ""
     action: str = ""
     build_failed: bool = False
+    # The test binary ended by itself instead of dying half way.
+    finished: bool = False
+    # Made up for a binary that died, and starting with the reason if known.
     crashed: bool = False
     output: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -68,7 +74,10 @@ class Result:
             return
 
         text, kind = event.get("Output", ""), event.get("OutputType", "")
-        if kind != "frame":
+        if kind == "frame":
+            # The last thing a failing test binary prints, unless it dies.
+            self.finished |= not self.test and text == "FAIL\n"
+        else:
             self.output.append(text)
         if kind == "error":
             self.errors.append(text)
@@ -107,7 +116,7 @@ class Result:
         """Return the output, cut so that what went wrong survives."""
         text = "".join(self.output)
         # A crash starts with its reason. Otherwise the end says most.
-        return text[:limit] if text.startswith(CRASH) else text[-limit:]
+        return text[:limit] if CRASH.match(text) else text[-limit:]
 
 
 def relative(path: str, root: str) -> str:
@@ -116,34 +125,13 @@ def relative(path: str, root: str) -> str:
     return path.removeprefix(prefix) if path.startswith(prefix) else ""
 
 
-def alive(event: dict[str, str]) -> bool:
-    """Report whether the event shows that the test process still runs."""
-    if event.get("Action") == "run":
-        return True
-    kind = event.get("OutputType", "")
-    # The package's closing FAIL line is a frame too, and follows a crash.
-    return kind.startswith("error") or (
-        kind == "frame" and event.get("Output", "").lstrip().startswith(("===", "---"))
-    )
-
-
 def read(lines: list[str]) -> list[Result]:
     """Collect the event stream into one result per test and package.
 
-    A crash becomes a result of its own, last. Go files its output under
-    whichever test it saw last, which may be one that passed, and spreads it
-    over several when tests run in parallel.
-
-    A test may also print a line that looks like a crash. Nothing runs after a
-    real one, so any later sign of life hands the output back to its tests.
+    A package whose test binary died gets one more result for that.
     """
     results: dict[tuple[str, str], Result] = {}
-    crashes: dict[str, list[tuple[Result, dict[str, str]]]] = {}
-
-    def hand_back(package: str) -> None:
-        for owner, held in crashes.pop(package, []):
-            owner.add(held)
-
+    streams: dict[str, list[tuple[Result, str]]] = {}
     for line in lines:
         try:
             event = json.loads(line)
@@ -152,70 +140,109 @@ def read(lines: list[str]) -> list[Result]:
         if not isinstance(event, dict) or "Package" not in event:
             continue
 
-        package = event["Package"]
-        key = package, event.get("Test", "")
+        key = event["Package"], event.get("Test", "")
         result = results.setdefault(key, Result(*key))
-        if alive(event):
-            hand_back(package)
-        elif event.get("Action") == "output" and event.get("OutputType") != "frame":
-            if event.get("Output", "").startswith(CRASH):
-                crashes.setdefault(package, [])
-            if package in crashes:
-                crashes[package].append((result, event))
-                continue
+        before = len(result.output)
         result.add(event)
+        stream = streams.setdefault(result.package, [])
+        stream += [(result, text) for text in result.output[before:]]
 
-    for package in list(crashes):
-        if results.get((package, ""), Result(package)).action != "fail":
-            hand_back(package)
-            continue
-        held = crashes[package]
-        carrier = held[0][0]
-        results[package, "\0crash"] = Result(
-            package,
-            # A test that passed is not the one that crashed.
-            test="" if carrier.action == "pass" else carrier.test,
-            action="fail",
-            crashed=True,
-            output=[event["Output"] for _, event in held],
-        )
-    return list(results.values())
+    died = [
+        r
+        for r in results.values()
+        if not r.test and r.action == "fail" and not (r.finished or r.build_failed)
+    ]
+    return list(results.values()) + [
+        crash(r.package, streams.get(r.package, []), list(results.values()))
+        for r in died
+    ]
+
+
+def crash(
+    package: str, stream: list[tuple[Result, str]], results: list[Result]
+) -> Result:
+    """Return a result for a test binary that died, and take its output over.
+
+    Go files a crash under whichever test it saw last, which may be one that
+    passed, and spreads it over several when tests run in parallel. So this
+    looks at the package's output as a whole.
+    """
+    made = Result(package, action="fail", crashed=True)
+    start = crash_start([text for _, text in stream])
+    if start is None:
+        # os.Exit or log.Fatal: whatever the test that was running said last.
+        running = [r for r in results if r.package == package and r.test]
+        running = [r for r in running if not r.action]
+        if running:
+            made.test = running[-1].test
+        made.output = [text for r, text in stream if not running or r is running[-1]]
+        return made
+
+    carrier, text = stream[start]
+    # A test that passed is not the one that crashed.
+    made.test = "" if carrier.action == "pass" else carrier.test
+    match = CRASH.search(text)
+    made.output = [text[match.start() if match else 0 :]]
+    made.output += [text for _, text in stream[start + 1 :]]
+    for result in {id(r): r for r, _ in stream[start:]}.values():
+        result.output = [text for r, text in stream[:start] if r is result]
+    return made
+
+
+def crash_start(texts: list[str]) -> int | None:
+    """Return the index of the line that gives the reason for a crash.
+
+    A stack follows it, which tells it from a test's own output. The last such
+    line counts, because the binary died of that one.
+    """
+    stacks = [i for i, text in enumerate(texts) if GOROUTINE.match(text)]
+    reasons = [i for i, text in enumerate(texts) if CRASH.search(text)]
+    reasons = [i for i in reasons if stacks and i < stacks[-1]]
+    if not reasons:
+        return None
+    start = reasons[-1]
+    # Go indents a panic that happened during another one, and further lines
+    # of a panic's value.
+    while start and texts[start].startswith("\t"):
+        start -= 1
+    return start if start in reasons else reasons[-1]
 
 
 def failures(results: list[Result], root: str) -> list[Result]:
     """Return what failed, without results that only relay another's failure."""
-    packages = {r.package for r in results if not r.test and r.action == "fail"}
-    crashed = {r.package for r in results if r.crashed}
+    crashes = {r.package: r for r in results if r.crashed}
+    # A test that was cut short counts only if it had already failed.
+    tests = [r for r in results if r.test and (r.action == "fail" or not r.action)]
+    tests = [r for r in tests if not r.crashed and (r.action or r.errors)]
 
-    def failed(result: Result) -> bool:
-        if result.crashed:
-            return True
-        if not result.test or result.package not in packages:
-            return False
-        speaks = bool(result.errors or result.frame(root)[0])
-        if result.package in crashed or not result.action:
-            # The crash is reported by itself. It leaves other tests unfinished
-            # or failed without a word, and those are not at fault.
-            return speaks and result.action not in {"pass", "skip"}
-        return result.action == "fail"
-
-    tests = [r for r in results if failed(r)]
+    def silent(result: Result) -> bool:
+        return not result.errors and not result.frame(root)[0]
 
     def relays(result: Result) -> bool:
-        return (
-            not result.crashed
-            and not result.errors
-            and not result.frame(root)[0]
-            and any(
-                r.package == result.package and r.test.startswith(result.test + "/")
-                for r in tests
+        if not silent(result):
+            return False
+        if any(
+            r.package == result.package and r.test.startswith(result.test + "/")
+            for r in tests
+        ):
+            return True
+        # A panic fails its test and the parents, which have nothing to add.
+        crashed = crashes.get(result.package)
+        return bool(crashed and crashed.test) and (
+            result.test == crashed.test
+            or (
+                not result.output
+                and (
+                    result.test.startswith(crashed.test + "/")
+                    or crashed.test.startswith(result.test + "/")
+                )
             )
         )
 
-    # Failed without a failing test: TestMain, os.Exit. Build and vet errors are
-    # left to the problem matcher that setup-go registers.
-    reported = {r.package for r in tests}
-    silent = [
+    # Failed without a failing test. Build and vet errors are left to the
+    # problem matcher that setup-go registers.
+    reported = {r.package for r in tests} | set(crashes)
+    packages = [
         r
         for r in results
         if not r.test
@@ -224,7 +251,8 @@ def failures(results: list[Result], root: str) -> list[Result]:
         and not r.build_failed
         and r.package not in reported
     ]
-    return [r for r in tests if not relays(r)] + silent
+    crashed = list(crashes.values())
+    return crashed + [r for r in tests if not relays(r)] + packages
 
 
 def escape(text: str) -> str:
@@ -238,9 +266,12 @@ def escape_property(text: str) -> str:
 
 
 def annotations(failed: list[Result], root: str) -> list[str]:
-    """Return the workflow commands, those with a location first."""
-    notes = [note for result in failed for note in result.notes(root)]
-    notes.sort(key=lambda note: not note.file)
+    """Return the workflow commands, the most useful ones first."""
+    # Crashes come first even without a location: they are few, and they can be
+    # why other tests did not run.
+    crashes = [n for r in failed if r.crashed for n in r.notes(root)]
+    notes = [n for r in failed if not r.crashed for n in r.notes(root)]
+    notes = crashes + sorted(notes, key=lambda note: not note.file)
     if len(notes) > MAX_ANNOTATIONS:
         rest = len(notes) - MAX_ANNOTATIONS + 1
         notes[MAX_ANNOTATIONS - 1 :] = [

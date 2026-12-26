@@ -32,13 +32,25 @@ def failing(test: str, *messages: str) -> list[dict]:
     ]
 
 
+def died() -> dict:
+    """End a package whose binary died: without the closing FAIL line."""
+    return event("fail")
+
+
+def crashing(test: str, *lines: str) -> list[dict]:
+    """Build the output of a crash, with the stack that follows it."""
+    texts = ["panic: boom\n", "\n", "goroutine 7 [running]:\n", *lines]
+    return [event("output", test, text) for text in texts]
+
+
 def report(*events: dict, raw: str = "") -> tuple[list[str], str]:
     """Return the script's output lines and the summary it wrote.
 
-    A failed test fails its package, so that event is added when missing.
+    A failed test fails its package, so the events that end a package in an
+    orderly way are added, unless the caller ends it with died().
     """
     if any(e["Action"] == "fail" for e in events) and "Test" in events[-1]:
-        events += (event("fail"),)
+        events += (event("output", output="FAIL\n", kind="frame"), event("fail"))
     with tempfile.TemporaryDirectory() as directory:
         source, target = Path(directory, "events"), Path(directory, "summary")
         lines = [json.dumps(e, ensure_ascii=False) + "\n" for e in events]
@@ -60,7 +72,6 @@ class ReportTest(unittest.TestCase):
     def test_failure_points_at_its_line(self) -> None:
         lines, text = report(
             *failing("TestA", f"    {ROOT}/internal/deep/a_test.go:16: got 1\n"),
-            event("fail"),
         )
         self.assertEqual(
             lines,
@@ -92,7 +103,6 @@ class ReportTest(unittest.TestCase):
             event("output", "TestA", message, "error"),
             event("output", "TestA", "::warning::forged\n", "error-continue"),
             event("fail", "TestA"),
-            event("fail"),
         )
         text = "100%25 wrong%0A::warning::forged"
         self.assertEqual(lines, [f"::error file=a_test.go,line=4,title=TestA::{text}"])
@@ -119,16 +129,26 @@ class ReportTest(unittest.TestCase):
     def test_panic_uses_first_frame_in_the_repository(self) -> None:
         lines, _ = report(
             event("run", "TestA"),
-            event("output", "TestA", "panic: boom\n"),
-            event("output", "TestA", "\t/usr/go/src/testing/testing.go:9 +0x1f\n"),
-            event("output", "TestA", f"\t{ROOT}/a.go:7 +0x2e\n"),
+            *crashing(
+                "TestA",
+                "\t/usr/go/src/testing/testing.go:9 +0x1f\n",
+                f"\t{ROOT}/a.go:7 +0x2e\n",
+                f"\t{ROOT}/b.go:8 +0x2e\n",
+            ),
             event("run", "TestBystander"),
-            event("fail"),
+            died(),
         )
         self.assertEqual(len(lines), 1)
         self.assertTrue(
             lines[0].startswith("::error file=a.go,line=7,title=TestA::panic: boom")
         )
+
+    def test_frame_of_an_inlined_function_counts(self) -> None:
+        lines, _ = report(
+            *crashing("TestA", f"\t{ROOT}/a.go:6\n", f"\t{ROOT}/a_test.go:4 +0x24\n"),
+            died(),
+        )
+        self.assertIn("file=a.go,line=6,", lines[0])
 
     def test_package_failure_without_a_test(self) -> None:
         lines, _ = report(event("output", output="setup broke\n"), event("fail"))
@@ -160,22 +180,21 @@ class ReportTest(unittest.TestCase):
     def test_crash_filed_under_a_passed_test_is_reported(self) -> None:
         lines, text = report(
             *failing("TestB", f"    {ROOT}/a_test.go:4: bad\n"),
-            event("output", "TestGood", "panic: boom\n"),
-            event("output", "TestGood", f"\t{ROOT}/a.go:7 +0x2e\n"),
+            *crashing("TestGood", f"\t{ROOT}/a.go:7 +0x2e\n"),
             event("pass", "TestGood"),
-            event("fail"),
+            died(),
         )
         self.assertEqual(len(lines), 2)
         title = PKG.replace(":", "%3A")
         self.assertTrue(
-            lines[1].startswith(f"::error file=a.go,line=7,title={title}::panic: boom")
+            lines[0].startswith(f"::error file=a.go,line=7,title={title}::panic: boom")
         )
         self.assertIn("panic: boom", text)
 
     def test_line_that_looks_like_a_crash_hides_nothing(self) -> None:
+        # Even with a stack: the binary ended by itself.
         lines, text = report(
-            event("output", "TestA", "panic: recovered, as expected\n"),
-            event("output", "TestA", "--- PASS: TestA (0.00s)\n", "frame"),
+            *crashing("TestA"),
             event("pass", "TestA"),
             *failing("TestB", f"    {ROOT}/a_test.go:4: bad\n"),
         )
@@ -183,39 +202,104 @@ class ReportTest(unittest.TestCase):
         self.assertIn("1 passed, 1 failed", text)
 
     def test_crash_after_a_look_alike_is_reported(self) -> None:
-        # Each sign of life must tell the two apart by itself.
-        signs_of_life = {
-            "a test starts": event("run", "TestB"),
-            "a test ends": event("output", "TestA", "--- PASS: TestA\n", "frame"),
-            "a test fails": event("output", "TestB", "bad\n", "error"),
-        }
-        for name, sign in signs_of_life.items():
+        # One before the crash, and one in the stacks that follow it.
+        lines, _ = report(
+            event("output", "TestA", "panic: recovered, as expected\n"),
+            event("pass", "TestA"),
+            *crashing("TestB"),
+            event("output", "TestB", "panic: not the reason\n"),
+            died(),
+        )
+        self.assertTrue(lines[0].startswith("::error title=TestB::panic: boom"))
+
+    def test_nested_panic_starts_at_the_first_reason(self) -> None:
+        nested, *stack = crashing("TestA")
+        nested["Output"] = "\t" + nested["Output"]
+        first = event("output", "TestA", "panic: first [recovered]\n")
+        lines, _ = report(first, nested, *stack, died())
+        self.assertTrue(lines[0].startswith("::error title=TestA::panic: first"))
+
+    def test_crash_survives_what_other_threads_still_print(self) -> None:
+        reason, *stack = crashing("TestA", f"\t{ROOT}/a.go:7 +0x2e\n")
+        for name, late in {
+            "a test starts": [event("run", "TestB")],
+            "a test fails": [event("output", "TestB", "late\n", "error")],
+        }.items():
             with self.subTest(name):
-                lines, _ = report(
-                    event("output", "TestA", "panic: recovered, as expected\n"),
-                    sign,
-                    event("output", "TestB", "panic: boom\n"),
-                    event("fail", "TestB"),
-                )
-                self.assertEqual(lines[-1], "::error title=TestB::panic: boom")
+                moved = [e | {"Test": "TestB"} for e in stack]
+                lines, _ = report(event("run", "TestA"), reason, *late, *moved, died())
+                self.assertIn("panic: boom", lines[0])
+                self.assertIn("file=a.go,line=7,title=TestA::", lines[0])
+
+    def test_crash_after_an_unfinished_line_is_found(self) -> None:
+        reason, *stack = crashing("TestA")
+        reason["Output"] = "progress..." + reason["Output"]
+        lines, _ = report(reason, *stack, event("pass", "TestA"), died())
+        title = PKG.replace(":", "%3A")
+        self.assertTrue(lines[0].startswith(f"::error title={title}::panic: boom"))
+
+    def test_crash_does_not_hide_a_silent_failure(self) -> None:
+        lines, text = report(
+            event("output", "TestQuiet", "why it failed\n"),
+            event("fail", "TestQuiet"),
+            *crashing("TestB"),
+            died(),
+        )
+        self.assertIn("::error title=TestQuiet::why it failed", lines)
+        self.assertIn("2 failed", text)
+
+    def test_subtest_that_failed_before_the_crash_is_kept(self) -> None:
+        lines, _ = report(
+            event("output", "TestA/sub", "why it failed\n"),
+            event("fail", "TestA/sub"),
+            *crashing("TestA"),
+            died(),
+        )
+        self.assertEqual(lines[1:], ["::error title=TestA/sub::why it failed"])
+
+    def test_exit_shows_what_the_running_test_said(self) -> None:
+        lines, _ = report(
+            *failing("TestA", f"    {ROOT}/a_test.go:4: bad\n"),
+            event("run", "TestB"),
+            event("output", "TestB", "fatal reason\n"),
+            died(),
+        )
+        self.assertEqual(
+            lines,
+            [
+                "::error title=TestB::fatal reason",
+                "::error file=a_test.go,line=4,title=TestA::bad",
+            ],
+        )
+
+    def test_crash_comes_before_other_failures(self) -> None:
+        many = [
+            e
+            for n in range(20)
+            for e in failing(f"Test{n}", f"    {ROOT}/a_test.go:{n}: bad\n")
+        ]
+        lines, _ = report(*many, *crashing("TestZ"), died())
+        self.assertIn("panic: boom", lines[0])
 
     def test_panicking_subtest_is_reported_once(self) -> None:
         lines, _ = report(
-            event("output", "TestA", "panic: boom\n"),
-            event("output", "TestA", f"\t{ROOT}/a.go:7 +0x2e\n"),
+            *crashing("TestA", f"\t{ROOT}/a.go:7 +0x2e\n"),
             event("fail", "TestA/sub"),
             event("fail", "TestA"),
+            died(),
         )
         self.assertEqual(len(lines), 1)
 
     def test_crash_is_not_located_at_test_main(self) -> None:
         lines, _ = report(
-            event("output", "TestA", "panic: test timed out after 1s\n"),
-            event("output", "TestA", "example.com/repo.TestMain(0x1)\n"),
-            event("output", "TestA", f"\t{ROOT}/main_test.go:3 +0x2e\n"),
-            event("output", "TestA", "example.com/repo.TestA(0x1)\n"),
-            event("output", "TestA", f"\t{ROOT}/a_test.go:8 +0x2e\n"),
-            event("fail"),
+            *crashing(
+                "TestA",
+                "example.com/repo.TestMain(0x1)\n",
+                f"\t{ROOT}/main_test.go:3 +0x2e\n",
+                "example.com/repo.TestA(0x1)\n",
+                f"\t{ROOT}/a_test.go:8 +0x2e\n",
+            ),
+            died(),
         )
         self.assertIn("file=a_test.go,line=8", lines[0])
 
@@ -228,9 +312,9 @@ class ReportTest(unittest.TestCase):
         )
         self.assertIn("the failure", text)
         lines, text = report(
-            *noise, event("output", "TestA", "panic: boom\n"), event("fail", "TestA")
+            *noise, *crashing("TestA"), event("output", "TestA", "x\n" * 9000), died()
         )
-        self.assertEqual(lines, ["::error title=TestA::panic: boom"])
+        self.assertTrue(lines[0].startswith("::error title=TestA::panic: boom"))
         self.assertIn("panic: boom", text)
 
     def test_next_line_character_does_not_split_an_event(self) -> None:
@@ -239,7 +323,7 @@ class ReportTest(unittest.TestCase):
 
     def test_truncated_stream_is_still_reported(self) -> None:
         events = failing("TestA", f"    {ROOT}/a_test.go:4: bad\n")
-        lines, _ = report(*events, event("fail"), raw='{"Action":"out')
+        lines, _ = report(*events, raw='{"Action":"out')
         self.assertEqual(len(lines), 1)
 
     def test_missing_events_are_not_an_error(self) -> None:
