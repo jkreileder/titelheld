@@ -447,7 +447,8 @@ Python (ruff), workflows (actionlint, zizmor) and shell scripts (shellcheck, shf
 not among them: `make tf-check` and `terraform.yaml` cover `infra/`.
 
 `make release-logic` exists because a linter reads a workflow and cannot run one. The writes gate
-is a script the release calls, so a test drives it against a stubbed `gcloud`; the draft-release
+is a script the release calls, so a test drives it against a stubbed `gcloud`; the check that a
+tag is on `main` runs against throwaway repositories; the draft-release
 condition is read out of `release.yaml` and evaluated over every combination of job results and
 the bootstrap variable. Reverting either — the gate back after the deploy, a bare
 `WRITES_ACKNOWLEDGED`, a draft on a skipped deploy — fails these rather than passing every hook,
@@ -820,7 +821,8 @@ and stores nothing.
 
    The tag must be annotated (`-s` implies it) and the version final — `v0.1.0`, not
    `v0.1.0-rc1`. The workflow checks both before building anything, because there is one
-   production service and a pre-release tag would deploy straight to it.
+   production service and a pre-release tag would deploy straight to it. It also refuses a tag
+   whose commit is not on `main`, such as one made on the changelog branch before the merge.
 
 4. **Publish the draft release.** The workflow opens it with generated notes; edit and publish
    when you are happy with them. Nothing downstream depends on it, so there is no rush.
@@ -829,7 +831,7 @@ and stores nothing.
 
 | Step   | Where                | What it produces                                                                                              |
 | ------ | -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Check  | `release.yaml`       | Fails fast on a lightweight tag, a pre-release version, or a stale changelog                                  |
+| Check  | `release.yaml`       | Fails fast on a lightweight tag, a pre-release version, a commit not on `main`, or a stale changelog          |
 | Build  | `release-image.yaml` | One image, cache-free, tagged `0.1.0`, `0.1`, `0` and `sha-<commit>`                                          |
 | Attest | `release-image.yaml` | Sigstore-signed SLSA provenance, stored in GitHub and pushed to Artifact Registry as a referrer of the digest |
 | Deploy | `release.yaml`       | `gcloud run deploy` of that **digest**, via Workload Identity Federation                                      |
