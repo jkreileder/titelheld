@@ -128,8 +128,9 @@
         {
             "customType": "regex",
             "datasourceTemplate": "docker",
-            "description": "Pin docker/buildkit-syft-scanner (buildx SBOM generator) by version + digest.",
+            "description": "Pin docker/buildkit-syft-scanner (buildx SBOM generator) by version + digest. docker.yaml only resolves it through the build policy; release-image.yaml runs it.",
             "managerFilePatterns": [
+                ".github/workflows/docker.yaml",
                 ".github/workflows/release-image.yaml"
             ],
             "matchStrings": [
