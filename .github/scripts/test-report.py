@@ -116,15 +116,34 @@ def relative(path: str, root: str) -> str:
     return path.removeprefix(prefix) if path.startswith(prefix) else ""
 
 
+def alive(event: dict[str, str]) -> bool:
+    """Report whether the event shows that the test process still runs."""
+    if event.get("Action") == "run":
+        return True
+    kind = event.get("OutputType", "")
+    # The package's closing FAIL line is a frame too, and follows a crash.
+    return kind.startswith("error") or (
+        kind == "frame" and event.get("Output", "").lstrip().startswith(("===", "---"))
+    )
+
+
 def read(lines: list[str]) -> list[Result]:
     """Collect the event stream into one result per test and package.
 
     A crash becomes a result of its own, last. Go files its output under
     whichever test it saw last, which may be one that passed, and spreads it
     over several when tests run in parallel.
+
+    A test may also print a line that looks like a crash. Nothing runs after a
+    real one, so any later sign of life hands the output back to its tests.
     """
     results: dict[tuple[str, str], Result] = {}
-    crashes: dict[str, tuple[Result, Result]] = {}
+    crashes: dict[str, list[tuple[Result, dict[str, str]]]] = {}
+
+    def hand_back(package: str) -> None:
+        for owner, held in crashes.pop(package, []):
+            owner.add(held)
+
     for line in lines:
         try:
             event = json.loads(line)
@@ -136,24 +155,30 @@ def read(lines: list[str]) -> list[Result]:
         package = event["Package"]
         key = package, event.get("Test", "")
         result = results.setdefault(key, Result(*key))
-        if event.get("Action") == "output" and event.get("OutputType") != "frame":
-            text = event.get("Output", "")
-            if package not in crashes and text.startswith(CRASH):
-                crashes[package] = result, Result(package, action="fail")
+        if alive(event):
+            hand_back(package)
+        elif event.get("Action") == "output" and event.get("OutputType") != "frame":
+            if event.get("Output", "").startswith(CRASH):
+                crashes.setdefault(package, [])
             if package in crashes:
-                crashes[package][1].output.append(text)
+                crashes[package].append((result, event))
                 continue
         result.add(event)
 
-    for package, (carrier, crash) in crashes.items():
-        if results.get((package, ""), carrier).action != "fail":
-            # The package passed: a test only printed something that looks alike.
-            carrier.output += crash.output
+    for package in list(crashes):
+        if results.get((package, ""), Result(package)).action != "fail":
+            hand_back(package)
             continue
-        # A test that passed is not the one that crashed.
-        crash.test = "" if carrier.action == "pass" else carrier.test
-        crash.crashed = True
-        results[package, "\0crash"] = crash
+        held = crashes[package]
+        carrier = held[0][0]
+        results[package, "\0crash"] = Result(
+            package,
+            # A test that passed is not the one that crashed.
+            test="" if carrier.action == "pass" else carrier.test,
+            action="fail",
+            crashed=True,
+            output=[event["Output"] for _, event in held],
+        )
     return list(results.values())
 
 

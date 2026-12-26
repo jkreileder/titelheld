@@ -172,6 +172,33 @@ class ReportTest(unittest.TestCase):
         )
         self.assertIn("panic: boom", text)
 
+    def test_line_that_looks_like_a_crash_hides_nothing(self) -> None:
+        lines, text = report(
+            event("output", "TestA", "panic: recovered, as expected\n"),
+            event("output", "TestA", "--- PASS: TestA (0.00s)\n", "frame"),
+            event("pass", "TestA"),
+            *failing("TestB", f"    {ROOT}/a_test.go:4: bad\n"),
+        )
+        self.assertEqual(lines, ["::error file=a_test.go,line=4,title=TestB::bad"])
+        self.assertIn("1 passed, 1 failed", text)
+
+    def test_crash_after_a_look_alike_is_reported(self) -> None:
+        # Each sign of life must tell the two apart by itself.
+        signs_of_life = {
+            "a test starts": event("run", "TestB"),
+            "a test ends": event("output", "TestA", "--- PASS: TestA\n", "frame"),
+            "a test fails": event("output", "TestB", "bad\n", "error"),
+        }
+        for name, sign in signs_of_life.items():
+            with self.subTest(name):
+                lines, _ = report(
+                    event("output", "TestA", "panic: recovered, as expected\n"),
+                    sign,
+                    event("output", "TestB", "panic: boom\n"),
+                    event("fail", "TestB"),
+                )
+                self.assertEqual(lines[-1], "::error title=TestB::panic: boom")
+
     def test_panicking_subtest_is_reported_once(self) -> None:
         lines, _ = report(
             event("output", "TestA", "panic: boom\n"),
