@@ -36,6 +36,7 @@ lint:
 release-logic:
 	bash .github/scripts/tests/writes-gate-test.sh
 	bash .github/scripts/tests/tag-on-main-test.sh
+	bash .github/scripts/tests/verify-base-image-test.sh
 	python3 .github/scripts/tests/draft-condition-test.py
 
 .PHONY: test

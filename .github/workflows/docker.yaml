@@ -42,6 +42,9 @@ jobs:
     # Renovate updates both together.
     env:
       SBOM_GENERATOR: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      # The image that executes the build, so it is pinned like every other one.
+      # Renovate keeps it current; see the custom manager in .github/renovate.json.
+      BUILDKIT: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
     steps:
       - name: Harden runner
@@ -85,15 +88,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Buildx
-        # This job publishes nothing, so a poisoned cache has no artifact to
-        # reach; the gha scopes are branch-isolated besides.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify the signature of the base image
+        run: bash .github/scripts/verify-base-image.sh Dockerfile
+
+      # The docker driver starts no BuildKit container: BuildKit's own signature
+      # is checked through the runner's Docker daemon, before BuildKit runs.
+      - name: Set up Buildx for the policy
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1 # zizmor: ignore[cache-poisoning]
         with:
-          # The driver image is what actually executes the build, so it is
-          # pinned by digest like every other image here. Renovate keeps it
-          # current; see the custom manager in .github/renovate.json.
-          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          driver: docker
           version: v0.39.1
 
       # A normal build shows only that the policy accepts the images in use;
@@ -102,6 +108,17 @@ jobs:
       # not notice.
       - name: Test build policy
         run: docker buildx policy test .
+
+      - name: Verify the signature of BuildKit
+        run: docker buildx policy eval --platform linux/amd64 "docker-image://docker.io/${BUILDKIT#image=}"
+
+      - name: Set up Buildx
+        # This job publishes nothing, so a poisoned cache has no artifact to
+        # reach; the gha scopes are branch-isolated besides.
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1 # zizmor: ignore[cache-poisoning]
+        with:
+          driver-opts: ${{ env.BUILDKIT }}
+          version: v0.39.1
 
       # Buildx loads Dockerfile.rego by itself, but build-push-action has no input
       # for --policy strict=true, which fails when the policy cannot be applied
