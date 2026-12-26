@@ -178,6 +178,19 @@
         },
         {
             "automerge": true,
+            "description": "Majors of the Renovate config validator hook automerge as well. The hook's version is Renovate's own, whose majors arrive often, and all it does is validate this file, which the pre-commit check runs on the pull request.",
+            "matchManagers": [
+                "pre-commit"
+            ],
+            "matchPackageNames": [
+                "renovatebot/pre-commit-hooks"
+            ],
+            "matchUpdateTypes": [
+                "major"
+            ]
+        },
+        {
+            "automerge": true,
             "description": "Go dev tooling run via `go run <module>@<version>` (golangci-lint, govulncheck, gotestsum): never shipped, fully CI-gated. Scoped to the go datasource so it cannot also sweep in the custom managers that pin container images - those execute in CI or inside the release build and are reviewed by hand.",
             "groupName": "go-tooling",
             "matchDatasources": [
@@ -192,8 +205,8 @@
             ]
         },
         {
-            "automerge": false,
-            "description": "Runtime Go module dependencies: grouped, manual review. This service writes to a live Strava account, so a dependency bump is never unattended.",
+            "automerge": true,
+            "description": "Runtime Go module dependencies: grouped and automerged on minor/patch. The required checks build, race-test against the Firestore emulator and run govulncheck, and a merge is not a deploy: nothing reaches the live Strava account until a release is tagged by hand. The go directive is a gomod dependency too; the go toolchain rules at the end decide its automerge.",
             "groupName": "go modules",
             "matchManagers": [
                 "gomod"
@@ -204,8 +217,8 @@
             ]
         },
         {
-            "automerge": false,
-            "description": "Renovate disables indirect Go updates by default, which would leave most of the Firestore dependency tree - grpc, the google-api stack, golang.org/x/* - unwatched. They are compiled into the binary and are exactly where govulncheck findings surface, so they are updated too, grouped and reviewed by hand like the direct ones.",
+            "automerge": true,
+            "description": "Renovate disables indirect Go updates by default, which would leave most of the Firestore dependency tree - grpc, the google-api stack, golang.org/x/* - unwatched. They are compiled into the binary and are exactly where govulncheck findings surface, so they are updated too, grouped and automerged like the direct ones.",
             "enabled": true,
             "groupName": "go modules (indirect)",
             "matchDepTypes": [
@@ -213,6 +226,16 @@
             ],
             "matchManagers": [
                 "gomod"
+            ]
+        },
+        {
+            "automerge": false,
+            "description": "Go module majors change the import path and usually the API, so they are reviewed by hand, the indirect ones included, which the rule above matches without an update type.",
+            "matchManagers": [
+                "gomod"
+            ],
+            "matchUpdateTypes": [
+                "major"
             ]
         },
         {
@@ -240,16 +263,19 @@
         },
         {
             "automerge": true,
-            "description": "Automerge digest-only refreshes and initial digest pins (actions + images).",
+            "description": "Automerge digest-only refreshes and initial digest pins, daily. The schedule covers the whole group, so that a branch never mixes daily members with weekly ones.",
             "groupName": "digests",
             "matchUpdateTypes": [
                 "digest",
                 "pin"
+            ],
+            "schedule": [
+                "* 0-3 * * *"
             ]
         },
         {
             "automerge": false,
-            "description": "Action and pre-commit digest refreshes are reviewed by hand: minimumReleaseAge cannot hold them back. The datasource ages a digest against the matched version's original release date, so a tag force-pushed to new commits clears the 3-day check immediately and would otherwise automerge within hours. This is the case the pre-commit rule above cannot catch - a hook repo re-pointing an existing tag arrives as a digest update, not a major one.",
+            "description": "Action and pre-commit digest refreshes are reviewed by hand: minimumReleaseAge cannot hold them back. The datasource ages a digest against the matched version's original release date, so a tag force-pushed to new commits clears the 3-day check immediately and would otherwise automerge within hours. This is the case the pre-commit rule above cannot catch - a hook repo re-pointing an existing tag arrives as a digest update, not a major one. The weekly schedule is restated because the digests rule above sets a daily one.",
             "groupName": "pinned-digests",
             "matchManagers": [
                 "github-actions",
@@ -257,27 +283,68 @@
             ],
             "matchUpdateTypes": [
                 "digest"
+            ],
+            "schedule": [
+                "* 0-3 * * 1"
             ]
         },
         {
             "automerge": false,
-            "description": "Terraform providers and modules, and tflint's plugins: grouped, manual review. They describe live infrastructure, and a plan is only as trustworthy as the provider that produced it.",
+            "description": "Terraform providers and modules: grouped, manual review. They describe live infrastructure, and a plan is only as trustworthy as the provider that produced it.",
             "groupName": "terraform",
             "matchManagers": [
-                "terraform",
-                "tflint-plugin"
+                "terraform"
             ]
         },
         {
             "automerge": true,
-            "description": "Container base images for the runtime image: grouped and automerged on minor/patch, because CI builds and starts the image on every pull request.",
-            "groupName": "docker",
+            "description": "The Terraform CLI, tflint and its ruleset as CI uses them: they only format, validate and lint, in a job without credentials. The Terraform workflow is not a required check, because it runs only when its paths change, so GitHub's automerge would not wait for it. With platformAutomerge off Renovate merges the pull request itself, and it waits for every check.",
+            "groupName": "terraform-tooling",
             "matchManagers": [
-                "dockerfile"
+                "custom.regex",
+                "tflint-plugin"
+            ],
+            "matchPackageNames": [
+                "hashicorp/terraform",
+                "terraform-linters/tflint",
+                "terraform-linters/tflint-ruleset-google"
             ],
             "matchUpdateTypes": [
                 "minor",
                 "patch"
+            ],
+            "platformAutomerge": false
+        },
+        {
+            "automerge": true,
+            "description": "Container images - the base images, the Dockerfile frontend, BuildKit and the TruffleHog scanner: grouped and automerged on minor/patch, because a pull request's required checks run each of them.",
+            "groupName": "docker",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchUpdateTypes": [
+                "minor",
+                "patch"
+            ]
+        },
+        {
+            "automerge": false,
+            "description": "The SBOM generator is reviewed by hand, digest refreshes included: a pull request only resolves it through the build policy, and the first build to run it is a release.",
+            "groupName": "sbom-generator",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchPackageNames": [
+                "docker/buildkit-syft-scanner"
+            ]
+        },
+        {
+            "description": "Check container images daily instead of only on Mondays: base-image fixes are not vulnerability alerts, so they would otherwise wait for the weekly window on top of minimumReleaseAge.",
+            "matchDatasources": [
+                "docker"
+            ],
+            "schedule": [
+                "* 0-3 * * *"
             ]
         },
         {
@@ -291,7 +358,7 @@
             ]
         },
         {
-            "description": "The Go toolchain is pinned twice: the go directive in go.mod (CI reads it through go-version-file) and the golang tag in the Dockerfile. The official image sets GOTOOLCHAIN=local, so a directive ahead of the image fails the build while the reverse is harmless; that ordering constraint disappears when both move in one PR. Automerge is inherited per update: a patch of both automerges, a minor waits for review because the directive's minor does.",
+            "description": "The Go toolchain is pinned twice: the go directive in go.mod (CI reads it through go-version-file) and the golang tag in the Dockerfile. The official image sets GOTOOLCHAIN=local, so a directive ahead of the image fails the build while the reverse is harmless; that ordering constraint disappears when both move in one PR. Automerge is inherited per update: a patch of both automerges, a minor waits for review, see the last rule. The daily schedule covers both members, so the directive is not left waiting for Monday while the image moves.",
             "groupName": "go toolchain",
             "matchDepNames": [
                 "go",
@@ -300,6 +367,9 @@
             "matchUpdateTypes": [
                 "minor",
                 "patch"
+            ],
+            "schedule": [
+                "* 0-3 * * *"
             ]
         },
         {
@@ -318,11 +388,9 @@
         },
         {
             "automerge": false,
-            "description": "A golang image minor update is reviewed by hand even when it lands ahead of the directive. The rule above lets the image skip minimumReleaseAge, and the docker group would otherwise automerge a minor that arrives alone; in the go toolchain group a minor already waits for review because the directive's minor does.",
-            "matchDatasources": [
-                "docker"
-            ],
+            "description": "A Go toolchain minor is reviewed by hand, whether the directive and the image arrive together or the image alone. This overrides the go modules rule for the directive and the container image rule for the image.",
             "matchDepNames": [
+                "go",
                 "docker.io/library/golang"
             ],
             "matchUpdateTypes": [
