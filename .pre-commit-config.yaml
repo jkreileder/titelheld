@@ -85,7 +85,7 @@ repos:
       # which checks correctness.
       - id: zizmor
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: f3fd5c7266288002e4090e13998d084a206c431f  # frozen: 45.49.6
+    rev: 76da8179d44f99b4d7550c43038167d3b9033db9  # frozen: 45.51.1
     hooks:
       - id: renovate-config-validator
         args: [--strict]
