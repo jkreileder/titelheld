@@ -3,7 +3,6 @@ package geo
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"regexp"
@@ -14,7 +13,7 @@ import (
 )
 
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // testScope is the query shape the fakes below answer in. They answer from a
@@ -465,8 +464,11 @@ func TestSampleCountIsBounded(t *testing.T) {
 	// The ceiling holds wherever the farthest point falls: it is one request
 	// on top of the interior samples, and never more.
 	loop := []Point{
-		{Lat: 0, Lon: 0}, {Lat: 0.01, Lon: 0.05}, {Lat: 0.02, Lon: 0.1},
-		{Lat: 0.05, Lon: 0.04}, {Lat: 0, Lon: 0},
+		{Lat: 0, Lon: 0},
+		{Lat: 0.01, Lon: 0.05},
+		{Lat: 0.02, Lon: 0.1},
+		{Lat: 0.05, Lon: 0.04},
+		{Lat: 0, Lon: 0},
 	}
 
 	if got := len(SamplePoints(loop, MaxSampleCount)); got > MaxSampleCount+1 {

@@ -257,14 +257,24 @@ the `spike/route-cells` *branch* while working on it.
 
 ## CI and quality gates
 
-- `go.yaml` — build, race tests with coverage, `go mod tidy -diff`, golangci-lint, gofmt check,
-  govulncheck, and the Codecov upload (isolated in its own job).
+- `go.yaml` — build, race tests with coverage, `go mod tidy -diff`, golangci-lint, format check,
+  govulncheck, and the Codecov upload (isolated in its own job). Failing tests are annotated in the
+  diff and listed in the job summary by `.github/scripts/test-report.py`; run `make test-report`
+  after changing it.
 - Additional workflows cover CodeQL (Go and Actions), dependency review, OpenSSF Scorecard,
-  TruffleHog secret scanning, pre-commit hooks, PR-title validation and test-result publication.
+  TruffleHog secret scanning, pre-commit hooks and PR-title validation.
 - `terraform.yaml` formats, validates and lints `infra/`; it holds no credentials and never
   applies. A fork's pull request gets `fmt -check` only. `docker.yaml` builds the image on every PR
   and push to main, scans it with Grype, and publishes nothing. `rescan.yaml` rebuilds the newest
   released final tag daily and rescans it, and fails on any fixable finding.
+- `Dockerfile.rego` is a buildx build policy: every image the Dockerfile build pulls (base images,
+  the `# syntax=` frontend, the SBOM generator) must come from its allowlisted repositories and be
+  pinned by digest. Docker's own images must also be signed by its builder; the workflows check
+  BuildKit against the same policy before starting it. A new image repository must be added there.
+  The Firestore emulator is outside it. Run `docker buildx policy test .` after changing it.
+- `.github/scripts/verify-base-image.sh` checks Google's signature on the distroless base image with
+  cosign, on every PR and again before a release build. The `golang` image has no signature either
+  check can read, so only its digest is pinned. `rescan.yaml` verifies no signatures.
 - `release.yaml` verifies the tag and the changelog, calls `release-image.yaml` to build and attest
   the image once, and deploys that **digest** to Cloud Run through Workload Identity Federation —
   no exported service-account key exists. Build and attest share one reusable file because signed

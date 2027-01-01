@@ -773,8 +773,10 @@ func TestBuildPromptStartTime(t *testing.T) {
 		t.Errorf("an unset start time reached the prompt:\n%s", got.User)
 	}
 
-	midnight := BuildPrompt(Ride{SportType: "Ride", DistanceKm: 20,
-		StartLocal: time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)}, Context{})
+	midnight := BuildPrompt(Ride{
+		SportType: "Ride", DistanceKm: 20,
+		StartLocal: time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC),
+	}, Context{})
 	if !strings.Contains(midnight.User, "00:00") {
 		t.Errorf("midnight was dropped:\n%s", midnight.User)
 	}

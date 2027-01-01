@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -19,7 +18,7 @@ import (
 	"github.com/jkreileder/titelheld/internal/strava"
 )
 
-func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // fakeStrava stands in for the API. It records every write, which is what the
 // idempotency criterion is asserted against.

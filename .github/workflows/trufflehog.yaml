@@ -11,8 +11,12 @@ on:
 permissions:
   contents: read
 
+# A new commit replaces a pull request's running scan. Each pushed commit gets
+# a scan of its own instead: a canceled check counts as a failure of the commit,
+# and that commit can also be the head of main or of another branch.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -40,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Run TruffleHog
-        uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           path: .
           # `version` selects the scanner image and defaults to latest; the action pin

@@ -27,7 +27,7 @@ var testNow = time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 const testAuthPath = "/auth/s3cr3t-segment"
 
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // stubWebhook stands in for the real handler so routing can be asserted alone.
@@ -770,18 +770,14 @@ func TestAuthCallbackBindsOnlyOneAthleteUnderRace(t *testing.T) {
 	start.Add(1)
 
 	for i, state := range states {
-		done.Add(1)
-
-		go func() {
-			defer done.Done()
-
+		done.Go(func() {
 			start.Wait()
 
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 				config.AuthCallbackPath+"?code=c&state="+state+scopeArgs, nil))
 			codes[i] = recorder.Code
-		}()
+		})
 	}
 
 	start.Done()

@@ -61,6 +61,18 @@ jobs:
       digest: ${{ steps.build-and-push.outputs.digest }}
       version: ${{ steps.meta.outputs.version }}
 
+    # The SBOM generator, pinned rather than left to buildx's floating default:
+    # it runs during the build, so it is as much a build input as the base
+    # images. Defined once here for the policy check and the build. Renovate
+    # keeps it in step with docker.yaml; see the custom manager in
+    # .github/renovate.json. The Docker Hub tag carries no leading v, unlike the
+    # GitHub release it is cut from.
+    env:
+      SBOM_GENERATOR: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      # The image that executes the build, so it is pinned like every other one.
+      # Renovate keeps it current; see the custom manager in .github/renovate.json.
+      BUILDKIT: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -154,20 +166,49 @@ jobs:
             type=semver,pattern={{major}}
             type=sha,format=long
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify the signature of the base image
+        run: bash .github/scripts/verify-base-image.sh Dockerfile
+
+      # The docker driver starts no BuildKit container: BuildKit's own signature
+      # is checked through the runner's Docker daemon, before BuildKit runs.
+      - name: Set up Buildx for the policy
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+          version: v0.39.1
+          cache-binary: false
+
+      # A normal build shows only that the policy accepts the images in use;
+      # these tests (Dockerfile_test.rego) show that it rejects everything else.
+      # They also fail when Dockerfile.rego is missing, which the check below does
+      # not notice.
+      - name: Test build policy
+        run: docker buildx policy test .
+
+      - name: Verify the signature of BuildKit
+        run: docker buildx policy eval --platform linux/amd64 "docker-image://docker.io/${BUILDKIT#image=}"
+
       # buildx rather than plain docker build: the Dockerfile relies on cache
       # mounts and a pinned BuildKit frontend.
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # The driver image is what actually executes the build, so it is
-          # pinned by digest like every other image here. Renovate keeps it
-          # current; see the custom manager in .github/renovate.json.
-          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          driver-opts: ${{ env.BUILDKIT }}
           version: v0.39.1
           # The buildx binary is the builder itself, so a release fetches it
           # fresh from the pinned version rather than restoring it from a
           # cache — the same hermetic argument as the cache-free build below.
           cache-binary: false
+
+      # Buildx loads Dockerfile.rego by itself, but build-push-action has no input
+      # for --policy strict=true, which fails when the policy cannot be applied
+      # instead of building without it. A --call=check run resolves every image in
+      # strict mode, so an unpinned or unlisted one fails here before the build.
+      - name: Check build policy
+        run: docker buildx build --call=check --policy strict=true --sbom "$SBOM_GENERATOR" .
 
       # A release build is hermetic: nothing is restored from anywhere. There
       # is no cache-from or cache-to, so no layer comes from a previous run;
@@ -214,12 +255,8 @@ jobs:
           # attest job produces — but it is what a consumer inspecting the
           # image in the registry actually reads.
           provenance: mode=max,version=v1
-          # Pin the SBOM generator rather than letting buildx pull its default
-          # by a floating tag: it runs during the build, so it is as much a
-          # build input as the base images. Renovate keeps it current; see the
-          # custom manager in .github/renovate.json. Note the Docker Hub tag
-          # carries no leading v, unlike the GitHub release it is cut from.
-          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          # Pinned in the job's env, which the build policy check shares.
+          sbom: ${{ env.SBOM_GENERATOR }}
 
   attest:
     name: Attest

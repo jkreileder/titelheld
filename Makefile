@@ -29,12 +29,14 @@ lint:
 	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
 # The release workflow's own decision logic, run rather than linted: the writes
-# gate against a stubbed gcloud, and the draft-release condition read out of
-# release.yaml and evaluated over every combination of job results. CI runs the
-# same two scripts.
+# gate against a stubbed gcloud, the tag check against throwaway repositories,
+# and the draft-release condition read out of release.yaml and evaluated over
+# every combination of job results. CI runs the same scripts.
 .PHONY: release-logic
 release-logic:
 	bash .github/scripts/tests/writes-gate-test.sh
+	bash .github/scripts/tests/tag-on-main-test.sh
+	bash .github/scripts/tests/verify-base-image-test.sh
 	python3 .github/scripts/tests/draft-condition-test.py
 
 .PHONY: test
@@ -42,14 +44,21 @@ test:
 	$(GO) test -race -coverprofile=coverage.out -covermode=atomic ./...
 	$(GO) tool cover -func=coverage.out | tail -1
 
-# Same test run, plus the JUnit report Codecov's test analytics consumes.
+# Same test run, plus the JUnit report Codecov's test analytics consumes and
+# the event stream CI turns into annotations, which needs -fullpath to name the
+# file a failure is in.
 # Kept separate from `test` so the local loop needs no network.
 .PHONY: test-junit
 test-junit:
 	$(GO) run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) \
-		--junitfile test-results.xml --format testname \
-		-- -race -covermode=atomic -coverprofile=coverage.out ./...
+		--junitfile test-results.xml --jsonfile test-results.json --format testname \
+		-- -race -fullpath -covermode=atomic -coverprofile=coverage.out ./...
 	$(GO) tool cover -func=coverage.out | tail -1
+
+# The script that turns a failing test run into annotations.
+.PHONY: test-report
+test-report:
+	python3 .github/scripts/tests/test-report-test.py
 
 .PHONY: cover
 cover: test

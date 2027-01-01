@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -18,9 +19,7 @@ func sweepEnv(overrides map[string]string) func(string) string {
 		EnvSweepServiceAccount: goodSweepAccount,
 	}
 
-	for key, value := range overrides {
-		values[key] = value
-	}
+	maps.Copy(values, overrides)
 
 	return env(values)
 }
